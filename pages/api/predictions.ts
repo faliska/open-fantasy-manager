@@ -2,6 +2,10 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth";
 import { authOptions } from "#/pages/api/auth/[...nextauth]";
 import db from "#/Modules/database";
+import {
+  isImplementedPredictionType,
+  parsePredictionType,
+} from "#/Modules/predictionTypes";
 
 export default async function handler(
   req: NextApiRequest,
@@ -44,6 +48,19 @@ export default async function handler(
     .executeTakeFirst();
   if (leagueSettings === undefined) {
     res.status(403).end("This league does not have predictions enabled. ");
+    return;
+  }
+  // The home/away score submission logic below only applies to the "score"
+  // prediction type (see Modules/predictionTypes.ts). Other outcome types
+  // don't have a dedicated save implementation yet (Phase 6).
+  if (
+    !isImplementedPredictionType(
+      parsePredictionType(leagueSettings.predictionType),
+    )
+  ) {
+    res
+      .status(400)
+      .end("This league's prediction type does not support this yet. ");
     return;
   }
   const leagueType = leagueSettings.league;

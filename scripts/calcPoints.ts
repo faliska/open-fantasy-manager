@@ -2,6 +2,10 @@ import db from "../Modules/database";
 import { LeagueSettings, LeagueUsers, Points } from "#type/db";
 import { Selectable } from "kysely";
 import { parseFormation, parseRosterSlots } from "../Modules/rosterSlots";
+import {
+  isImplementedPredictionType,
+  parsePredictionType,
+} from "../Modules/predictionTypes";
 
 async function top11(userID: number, leagueID: number) {
   const leagueSettings = await db
@@ -200,6 +204,12 @@ export async function calcHistoricalPredictionPoints(
   if (settings === undefined) {
     return 0;
   }
+  // Only the "score" prediction type has scoring logic implemented today
+  // (see Modules/predictionTypes.ts); other configured types score 0 until
+  // Phase 6 adds their dedicated implementation.
+  if (!isImplementedPredictionType(parsePredictionType(settings.predictionType))) {
+    return 0;
+  }
   const predictions = await db
     .selectFrom("historicalPredictions")
     .selectAll()
@@ -237,6 +247,9 @@ export async function calcPredictionsPointsNow(
     .where("leagueID", "=", user.leagueID)
     .executeTakeFirst();
   if (settings === undefined) {
+    return 0;
+  }
+  if (!isImplementedPredictionType(parsePredictionType(settings.predictionType))) {
     return 0;
   }
   // Changes all the nulls to 0's to prevent invalid predictions from existing

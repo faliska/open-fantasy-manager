@@ -1,0 +1,62 @@
+// Phase 5 of the "generalize the engine beyond football" effort
+// (see .github/copilot-instructions.md and football-audit.md).
+//
+// Predictions are the most narrowly football-shaped feature in the codebase:
+// every prediction today is a "home score - away score" guess for a
+// two-sided match. This module introduces the extension point a league uses
+// to select its prediction OUTCOME TYPE, so that non-2-sided-match
+// competitions (a single race winner, a tournament bracket winner, a full
+// ranking/order of finish) can eventually plug in their own outcome shape,
+// storage, and scoring without every league being forced into home/away.
+//
+// Scope of this phase (deliberately limited, see the roadmap's "one phase
+// per PR" convention): only the "score" outcome type is actually
+// implemented today (it's the existing home/away logic, moved behind this
+// abstraction unchanged). The other outcome types named in the roadmap
+// (a single winner pick, a full ranking/order) are declared here as known
+// future values but are NOT yet implemented end-to-end (no dedicated
+// schema/scoring/UI yet) — that is intentionally left for Phase 6, to be
+// built and proven out alongside the first reference plugins that actually
+// need them (e.g. Formula 1 race-winner picks, Eurovision winner picks).
+export type PredictionType = "score" | "winner" | "ranking";
+
+// Every league created before this phase (and every league that doesn't set
+// this explicitly) keeps using the existing home/away score behavior.
+export const defaultPredictionType: PredictionType = "score";
+
+const knownPredictionTypes: PredictionType[] = ["score", "winner", "ranking"];
+
+/**
+ * Parses/validates a league's configured prediction outcome type, falling
+ * back to the default ("score") for unset or unrecognized values so that
+ * existing leagues and any not-yet-implemented type both degrade safely
+ * instead of crashing.
+ *
+ * @param {string | null | undefined} predictionType - The raw `leagueSettings.predictionType` value.
+ * @return {PredictionType} The resolved prediction type.
+ */
+export function parsePredictionType(
+  predictionType: string | null | undefined,
+): PredictionType {
+  if (
+    predictionType &&
+    (knownPredictionTypes as string[]).includes(predictionType)
+  ) {
+    return predictionType as PredictionType;
+  }
+  return defaultPredictionType;
+}
+
+/**
+ * Whether a prediction type has an actual scoring/storage implementation
+ * today. Only "score" (home/away) does; "winner"/"ranking" are reserved
+ * names for Phase 6 reference plugins to implement.
+ *
+ * @param {PredictionType} predictionType - The prediction type to check.
+ * @return {boolean} True if fully implemented.
+ */
+export function isImplementedPredictionType(
+  predictionType: PredictionType,
+): boolean {
+  return predictionType === "score";
+}

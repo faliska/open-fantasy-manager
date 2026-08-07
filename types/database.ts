@@ -66,6 +66,11 @@ export interface leagueSettings {
   // non-bench positions available to this league. Defaults to the football
   // gk/def/mid/att slots for backward compatibility.
   rosterSlots: string;
+  // The prediction outcome type this league uses (see
+  // Modules/predictionTypes.ts). Defaults to "score" (home/away), the only
+  // outcome type with a full implementation today; "winner"/"ranking" are
+  // reserved for future reference plugins (Phase 6).
+  predictionType: string;
 }
 export interface leagueUsers {
   leagueID: number;

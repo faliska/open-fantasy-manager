@@ -1,6 +1,10 @@
 import { sql } from "kysely";
 import { predictions } from "#type/database";
 import db from "#database";
+import {
+  isImplementedPredictionType,
+  parsePredictionType,
+} from "#Modules/predictionTypes";
 
 /**
  * Retrieves predictions for a given league and matchday.
@@ -17,13 +21,24 @@ export const get_predictions = async (
   checkUpdate?: (league: string) => Promise<void>,
   matchday?: number,
 ) => {
-  const leagueType = await db
+  const leagueSettings = await db
     .selectFrom("leagueSettings")
-    .select("league")
+    .select(["league", "predictionType"])
     .where("leagueID", "=", league)
-    .executeTakeFirst()
-    .then((e) => (e ? e.league : ""));
+    .executeTakeFirst();
+  const leagueType = leagueSettings ? leagueSettings.league : "";
   if (checkUpdate) checkUpdate(leagueType);
+  // The home/away score queries below only make sense for the "score"
+  // prediction type (see Modules/predictionTypes.ts). Other outcome types
+  // (winner/ranking) don't have a storage/query implementation yet, so
+  // return no predictions rather than run a query against the wrong shape.
+  if (
+    !isImplementedPredictionType(
+      parsePredictionType(leagueSettings?.predictionType),
+    )
+  ) {
+    return [];
+  }
   // Gets future predictions if matchday is -1
   if (matchday === -1) {
     return await sql<predictions[]>`SELECT 
