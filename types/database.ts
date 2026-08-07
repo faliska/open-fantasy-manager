@@ -1,4 +1,12 @@
-export type position = "bench" | "gk" | "def" | "mid" | "att";
+/**
+ * @deprecated `position` is no longer restricted to the football
+ * bench/gk/def/mid/att values. The set of valid (non-bench) positions for a
+ * league is now configurable per-league via `leagueSettings.rosterSlots`
+ * (see `Modules/rosterSlots.ts`). This alias is kept only for source
+ * compatibility with existing store plugins that import it and is
+ * equivalent to `string`.
+ */
+export type position = string;
 export type forecast = "a" | "u" | "m";
 // These are the types for the database
 export interface users {
@@ -54,6 +62,10 @@ export interface leagueSettings {
   top11: boolean;
   active: boolean;
   inActiveDays: number;
+  // JSON-encoded RosterSlot[] (see Modules/rosterSlots.ts) describing the
+  // non-bench positions available to this league. Defaults to the football
+  // gk/def/mid/att slots for backward compatibility.
+  rosterSlots: string;
 }
 export interface leagueUsers {
   leagueID: number;

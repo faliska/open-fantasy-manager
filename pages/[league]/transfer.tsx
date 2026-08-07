@@ -23,6 +23,7 @@ import {
 } from "@mui/material";
 import { Box } from "@mui/system";
 import { TranslateContext } from "../../Modules/context";
+import { parseRosterSlots } from "../../Modules/rosterSlots";
 import { GetServerSideProps } from "next";
 import { GETResult } from "../api/transfer/[league]";
 import { Selectable } from "kysely";
@@ -94,7 +95,9 @@ function MainPage({
   transferOpen: boolean;
   leagueSettings: Selectable<LeagueSettings>;
 }) {
-  const positionList = ["gk", "def", "mid", "att"];
+  const positionList = parseRosterSlots(leagueSettings.rosterSlots).map(
+    (slot) => slot.key,
+  );
   const [players, setPlayers] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [finished, setFinished] = useState(false);

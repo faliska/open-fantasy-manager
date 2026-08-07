@@ -157,6 +157,7 @@ export interface LeagueSettings {
   predictExact: Generated<number>;
   predictionsEnabled: Generated<number>;
   predictWinner: Generated<number>;
+  rosterSlots: Generated<string>;
   starredPercentage: Generated<number>;
   startMoney: Generated<number>;
   top11: Generated<number>;
