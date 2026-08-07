@@ -49,6 +49,16 @@ export type result = [
   clubs[],
   {
     update_points_after_game_end?: boolean; // Set this to true if you want the plugin to be able to change points even after the game has ended
+    // Phase 6 (generalize the engine beyond football): a plugin may declare
+    // the roster shape and prediction outcome type its competition needs, so
+    // that non-football competitions (individual athletes, countries/acts,
+    // drivers, ...) aren't stuck with the football bench/gk/def/mid/att slots
+    // or the home/away score prediction. These are applied to every
+    // leagueSettings row of this plugin's league type on update. Omit them to
+    // keep the football defaults (this is why every existing plugin keeps
+    // working unchanged).
+    rosterSlots?: { key: string; label: string }[]; // The draftable slot types (e.g. F1 driver/constructor, tier buckets, ...)
+    predictionType?: "score" | "winner" | "ranking"; // The prediction outcome type; defaults to "score" (home/away)
     [key: string]: unknown;
   }?, // This is an optional paramater added in 1.20.0 for settings
 ];

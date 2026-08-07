@@ -47,6 +47,8 @@ export default async function handler(
           leagueID: number;
           league: string;
           startMoney?: number;
+          rosterSlots?: string;
+          predictionType?: string;
         } = {
           leagueName: req.body.name,
           leagueID: id,
@@ -54,6 +56,22 @@ export default async function handler(
         };
         if (startMoney > 0) {
           settings.startMoney = startMoney;
+        }
+        // Phase 6 (generalize the engine beyond football): seed the roster
+        // shape / prediction outcome type declared by this league type's
+        // plugin (persisted by scripts/update.ts) so a non-football league
+        // (e.g. Eurovision) is correct from creation instead of only after
+        // the next update cycle. Falls back to the football defaults when the
+        // plugin declares nothing.
+        for (const key of ["rosterSlots", "predictionType"] as const) {
+          const stored = await db
+            .selectFrom("data")
+            .select("value2")
+            .where("value1", "=", `${key}${leagueType}`)
+            .executeTakeFirst();
+          if (stored) {
+            settings[key] = stored.value2;
+          }
         }
         await db.insertInto("leagueSettings").values(settings).execute();
         await db

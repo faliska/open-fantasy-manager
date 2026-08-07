@@ -10,6 +10,7 @@ import plugins from "./data"; // This is the compiled plugins object
 import { downloadPicture } from "./pictures";
 import { sql } from "kysely";
 import fs from "fs";
+import { parsePredictionType } from "#Modules/predictionTypes";
 
 // Used to update all the data
 export async function updateData(
@@ -118,7 +119,11 @@ export async function updateData(
     number,
     PlayersData[],
     ClubsData[],
-    { update_points_after_game_end?: boolean }?,
+    {
+      update_points_after_game_end?: boolean;
+      rosterSlots?: { key: string; label: string }[];
+      predictionType?: string;
+    }?,
   ];
   type FailureType = ["FAILURE", "FAILURE", "FAILURE", "FAILURE", undefined];
 
@@ -152,6 +157,49 @@ export async function updateData(
     clubsFromPlugin,
     run_settings,
   ] = pluginResult;
+
+  // Phase 6 (generalize the engine beyond football): a plugin can declare the
+  // roster shape and prediction outcome type its competition needs. Apply
+  // those to every leagueSettings row of this league type so that
+  // non-football competitions (e.g. Eurovision countries/acts) get their own
+  // draftable slots and prediction type instead of the football defaults.
+  // Football plugins don't return these, so their leagues keep the defaults
+  // untouched (backward compatible).
+  const leagueConfigUpdate: {
+    rosterSlots?: string;
+    predictionType?: string;
+  } = {};
+  if (Array.isArray(run_settings?.rosterSlots)) {
+    const validSlots = run_settings.rosterSlots.filter(
+      (slot) =>
+        slot && typeof slot.key === "string" && typeof slot.label === "string",
+    );
+    if (validSlots.length > 0) {
+      leagueConfigUpdate.rosterSlots = JSON.stringify(validSlots);
+    }
+  }
+  if (run_settings?.predictionType !== undefined) {
+    leagueConfigUpdate.predictionType = parsePredictionType(
+      run_settings.predictionType,
+    );
+  }
+  if (Object.keys(leagueConfigUpdate).length > 0) {
+    await db
+      .updateTable("leagueSettings")
+      .set(leagueConfigUpdate)
+      .where("league", "=", league)
+      .execute();
+    // Persist per-league-type so newly created leagues can be seeded with the
+    // plugin's roster/prediction shape immediately at creation time, instead
+    // of waiting for the next update cycle (see pages/api/league/index.ts).
+    for (const [key, value] of Object.entries(leagueConfigUpdate)) {
+      await db
+        .insertInto("data")
+        .values({ value1: `${key}${league}`, value2: value })
+        .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: value }))
+        .execute();
+    }
+  }
 
   await db
     .insertInto("data")
