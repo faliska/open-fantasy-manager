@@ -34,7 +34,7 @@ export interface Clubs {
   fullName: string | null;
   gameEnd: number;
   gameStart: number;
-  home: number;
+  home: number | null;
   league: string;
   opponent: string | null;
   opponentScore: number | null;
@@ -64,9 +64,9 @@ export interface FutureClubs {
   club: string;
   fullName: string | null;
   gameStart: number;
-  home: number;
+  home: number | null;
   league: string;
-  opponent: string;
+  opponent: string | null;
 }
 
 export interface FuturePredictions {
@@ -84,7 +84,7 @@ export interface HistoricalClubs {
   exists: Generated<number>;
   fullName: string | null;
   gameStart: number;
-  home: number;
+  home: number | null;
   league: string;
   opponent: string | null;
   opponentScore: number | null;

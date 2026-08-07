@@ -16,16 +16,24 @@ export interface players {
   [key: string]: unknown; // This is so the type definition will work for new versions
 }
 
+// A `clubs` entry describes a PARTICIPANT the plugin exposes for a league —
+// a club, national team, country, individual athlete, driver, act,
+// contestant, etc. `gameStart` / `gameEnd` are the EVENT / ROUND time window
+// the participant takes part in (match, race stage, tournament round, voting
+// night, heat, ...). `opponent` / `home` / `teamScore` / `opponentScore` are
+// football / two-sided-match extension fields: omit `opponent` and `home`
+// for individual-competitor competitions that have no natural opponent or
+// "home" side.
 export interface clubs {
-  club: string; // This is the name of the club
-  fullName?: string; // This is the full name of the club
-  gameStart: number; // This is the start time of the game
-  gameEnd: number; // This is the end time of the game
-  opponent?: string; // This is the name of the opponent
+  club: string; // This is the name of the club/participant
+  fullName?: string; // This is the full name of the club/participant
+  gameStart: number; // This is the start time of the event/round
+  gameEnd: number; // This is the end time of the event/round
+  opponent?: string; // Two-sided-match only: the name of the opponent
   teamScore?: number; // This is the score of the team
-  opponentScore?: number; // This is the score of the opponent
+  opponentScore?: number; // Two-sided-match only: the score of the opponent
   league: string; // This is the name of the league
-  home?: boolean; // This is if it is home or away, If not set it is chosen at random so that there is only one home team in a game
+  home?: boolean; // Two-sided-match only: home/away. If not set it is chosen at random so that there is only one home team in a game
   future_games?: {
     gameStart: number; // This is the start time of the game
     opponent: string; // This is the name of the opponent

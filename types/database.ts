@@ -137,37 +137,49 @@ export interface historicalTransfers {
   playeruid: string;
   value: number;
 }
+// A `clubs` row is a PARTICIPANT that a user can draft into their squad,
+// scoped to a league. Despite the football-era name, a participant may be a
+// club, national team, country, individual athlete, driver, act, contestant,
+// etc. (see the Phase 4 notes in `.github/copilot-instructions.md`).
+//
+// `gameStart` / `gameEnd` describe the EVENT / ROUND time window the
+// participant takes part in (a match, race stage, tournament round, voting
+// night, heat, ...). `opponent` / `home` / `teamScore` / `opponentScore` are
+// football / two-sided-match EXTENSION fields and are optional: individual
+// competitor competitions have no natural opponent or "home" side.
 export interface clubs {
   club: string;
   fullName?: string;
   gameStart: number;
   gameEnd: number;
-  opponent: string;
+  opponent?: string;
   teamScore?: number;
   opponentScore?: number;
   league: string;
-  home: boolean;
+  home?: boolean;
   exists: boolean;
 }
+// Archived snapshot of a participant for a past event/round. See `clubs`.
 export interface historicalClubs {
   club: string;
   fullName?: string;
   gameStart: number;
-  opponent: string;
+  opponent?: string;
   teamScore?: number;
   opponentScore?: number;
   league: string;
-  home: boolean;
+  home?: boolean;
   time: number;
   exists: boolean;
 }
+// An upcoming event/round a participant is scheduled for. See `clubs`.
 export interface futureClubs {
   club: string;
   fullName?: string;
   gameStart: number;
-  opponent: string;
+  opponent?: string;
   league: string;
-  home: boolean;
+  home?: boolean;
 }
 // Stores every servers analytics data
 export interface detailedAnalytics {

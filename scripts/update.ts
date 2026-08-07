@@ -110,7 +110,7 @@ export async function updateData(
     opponent: e.opponent || undefined,
     teamScore: e.teamScore || undefined,
     opponentScore: e.opponentScore || undefined,
-    home: e.home >= 0 ? Boolean(e.home) : undefined,
+    home: e.home != null && e.home >= 0 ? Boolean(e.home) : undefined,
   }));
 
   type PluginReturnType = [
