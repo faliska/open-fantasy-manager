@@ -1,9 +1,16 @@
 import db from "../Modules/database";
 import { LeagueSettings, LeagueUsers, Points } from "#type/db";
 import { Selectable } from "kysely";
+import { parseFormation, parseRosterSlots } from "../Modules/rosterSlots";
 
 async function top11(userID: number, leagueID: number) {
-  const formation = JSON.parse(
+  const leagueSettings = await db
+    .selectFrom("leagueSettings")
+    .select(["league", "starredPercentage", "rosterSlots"])
+    .where("leagueID", "=", leagueID)
+    .executeTakeFirst();
+  const rosterSlots = parseRosterSlots(leagueSettings?.rosterSlots);
+  const formation = parseFormation(
     (
       await db
         .selectFrom("leagueUsers")
@@ -11,13 +18,9 @@ async function top11(userID: number, leagueID: number) {
         .where("leagueID", "=", leagueID)
         .where("user", "=", userID)
         .executeTakeFirst()
-    )?.formation || "",
+    )?.formation,
+    rosterSlots,
   );
-  const leagueSettings = await db
-    .selectFrom("leagueSettings")
-    .select(["league", "starredPercentage"])
-    .where("leagueID", "=", leagueID)
-    .executeTakeFirst();
   const players = await db
     .selectFrom("squad")
     .innerJoin("players", "players.uid", "squad.playeruid")
@@ -43,20 +46,26 @@ async function top11(userID: number, leagueID: number) {
     .orderBy("players.position", "desc")
     .orderBy("points", "desc")
     .execute();
-  const parts = ["gk", "def", "mid", "att"];
-  // Goes through every character and moves them to the correct position
+  // Goes through every player and moves them to the field if there is still
+  // room in their slot according to the league's formation, otherwise
+  // benches them.
   for (const player of players) {
-    const position = parts.indexOf(player.position);
+    const remaining = formation[player.position];
     await db
       .updateTable("squad")
       .set({
-        position: formation[position] > 0 ? player.position : "bench",
+        position:
+          remaining !== undefined && remaining > 0
+            ? player.position
+            : "bench",
       })
       .where("playeruid", "=", player.playeruid)
       .where("leagueID", "=", leagueID)
       .where("user", "=", userID)
       .execute();
-    formation[position]--;
+    if (remaining !== undefined) {
+      formation[player.position] = remaining - 1;
+    }
   }
 }
 /**

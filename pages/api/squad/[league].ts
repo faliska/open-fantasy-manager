@@ -3,25 +3,24 @@ import { calcPointsLeague } from "../../../scripts/calcPoints";
 import { authOptions } from "#/pages/api/auth/[...nextauth]";
 import { getServerSession } from "next-auth";
 import { NextApiHandler } from "next";
-// An array of valid formations
-const validFormations = [
-  [1, 3, 5, 2],
-  [1, 3, 4, 3],
-  [1, 4, 4, 2],
-  [1, 4, 3, 3],
-  [1, 4, 5, 1],
-  [1, 5, 3, 2],
-  [1, 5, 4, 1],
-];
+import {
+  Formation,
+  RosterSlot,
+  footballValidFormations,
+  formationsEqual,
+  parseFormation,
+  parseRosterSlots,
+} from "#Modules/rosterSlots";
 export interface LeagueInfo {
-  formation: number[];
+  formation: Formation;
   players: {
     playeruid: string;
     position: string;
     starred: boolean;
     status: string;
   }[];
-  validFormations: number[][];
+  rosterSlots: RosterSlot[];
+  validFormations: Formation[];
   position_total: {
     [key: string]: number;
   };
@@ -46,7 +45,26 @@ export const getLeagueInfo = async (
     .where("user", "=", user)
     .executeTakeFirst();
   if (result !== undefined) {
-    const formation = JSON.parse(result.formation);
+    const rosterSlots = parseRosterSlots(
+      (
+        await db
+          .selectFrom("leagueSettings")
+          .select("rosterSlots")
+          .where("leagueID", "=", league)
+          .executeTakeFirst()
+      )?.rosterSlots,
+    );
+    const formation = parseFormation(result.formation, rosterSlots);
+    // The catalog of tactically valid formations is currently only defined
+    // for the historic football roster slots (gk/def/mid/att). Leagues with
+    // custom roster slots get no valid formations yet (their formation
+    // simply can't be changed from the API) until a follow-up phase adds
+    // per-league configurable roster requirements.
+    const validFormations = rosterSlots.every((slot) =>
+      ["gk", "def", "mid", "att"].includes(slot.key),
+    )
+      ? footballValidFormations
+      : [];
     // Gets all the players on the team
     const squad = await db
       .selectFrom("squad")
@@ -83,12 +101,9 @@ export const getLeagueInfo = async (
       ...e,
       starred: Boolean(e.starred),
     }));
-    const position_total: { [key: string]: number } = {
-      att: 0,
-      mid: 0,
-      def: 0,
-      gk: 0,
-    };
+    const position_total: { [key: string]: number } = Object.fromEntries(
+      rosterSlots.map((slot) => [slot.key, 0]),
+    );
     await Promise.all(
       players
         .filter((player) => player.status !== "sell")
@@ -107,7 +122,13 @@ export const getLeagueInfo = async (
           }
         }),
     );
-    return { formation, players, validFormations, position_total };
+    return {
+      formation,
+      players,
+      rosterSlots,
+      validFormations,
+      position_total,
+    };
   } else {
     throw "League not found";
   }
@@ -218,22 +239,25 @@ const handler: NextApiHandler = async (req, res) => {
         break;
       }
       // Checks if the user wants to change the formation
-      const formation = req.body.formation;
+      const formation: Formation = req.body.formation;
       if (formation !== undefined) {
+        const rosterSlots = parseRosterSlots(leagueSettings.rosterSlots);
         // Checks if this is a valid formation
-        let included = false;
-        validFormations.forEach((e) => {
-          if (JSON.stringify(e) == JSON.stringify(formation)) {
-            included = true;
-          }
-        });
+        const validFormations = rosterSlots.every((slot) =>
+          ["gk", "def", "mid", "att"].includes(slot.key),
+        )
+          ? footballValidFormations
+          : [];
+        const included = validFormations.some((e) =>
+          formationsEqual(e, formation),
+        );
         if (included) {
           // Makes sure to check if the formation can be changed to
-          await Promise.all([
-            positionOpen(formation[1], "def", league, user),
-            positionOpen(formation[2], "mid", league, user),
-            positionOpen(formation[3], "att", league, user),
-          ])
+          await Promise.all(
+            rosterSlots.map((slot) =>
+              positionOpen(formation[slot.key] ?? 0, slot.key, league, user),
+            ),
+          )
             .then(async () => {
               await db
                 .updateTable("leagueUsers")
@@ -393,34 +417,19 @@ const handler: NextApiHandler = async (req, res) => {
               user,
             );
             // Gets the users formation
-            const formation = JSON.parse(
-              String(
-                (
-                  await db
-                    .selectFrom("leagueUsers")
-                    .select("formation")
-                    .where("leagueID", "=", league)
-                    .where("user", "=", user)
-                    .executeTakeFirst()
-                )?.formation,
-              ),
+            const formation = parseFormation(
+              (
+                await db
+                  .selectFrom("leagueUsers")
+                  .select("formation")
+                  .where("leagueID", "=", league)
+                  .where("user", "=", user)
+                  .executeTakeFirst()
+              )?.formation,
+              parseRosterSlots(leagueSettings.rosterSlots),
             );
             // Checks if there is still room in the formation for this player
-            let transferValid = false;
-            switch (position) {
-              case "gk":
-                transferValid = playerAmount < formation[0];
-                break;
-              case "def":
-                transferValid = playerAmount < formation[1];
-                break;
-              case "mid":
-                transferValid = playerAmount < formation[2];
-                break;
-              case "att":
-                transferValid = playerAmount < formation[3];
-                break;
-            }
+            const transferValid = playerAmount < (formation[position] ?? 0);
             if (!transferValid) {
               res.status(500).end("No more room in formation");
             }
