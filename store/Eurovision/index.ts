@@ -91,6 +91,7 @@ const Main: dataGetter = async function () {
       update_points_after_game_end: true,
       rosterSlots,
       predictionType: "winner",
+      seasonID: "2024",
     },
   ];
 };

@@ -5,7 +5,9 @@ import db from "#/Modules/database";
 import {
   isImplementedPredictionType,
   parsePredictionType,
+  parseWinnerScope,
 } from "#/Modules/predictionTypes";
+import { winnerPickKey } from "#/Modules/predictions";
 
 export default async function handler(
   req: NextApiRequest,
@@ -18,6 +20,7 @@ export default async function handler(
     home: number;
     away: number;
     gameStart: number;
+    club?: string;
   } = req.body;
   if (req.method !== "POST") {
     res.status(405).end(`Method ${req.method} Not Allowed`);
@@ -51,24 +54,35 @@ export default async function handler(
     return;
   }
   // The home/away score submission logic below only applies to the "score"
-  // prediction type (see Modules/predictionTypes.ts). Other outcome types
-  // don't have a dedicated save implementation yet (Phase 6).
-  if (
-    !isImplementedPredictionType(
-      parsePredictionType(leagueSettings.predictionType),
-    )
-  ) {
+  // prediction type. "winner" leagues save a single winner pick instead (see
+  // saveWinnerPick); unimplemented outcome types are rejected.
+  const predictionType = parsePredictionType(leagueSettings.predictionType);
+  if (!isImplementedPredictionType(predictionType)) {
     res
       .status(400)
       .end("This league's prediction type does not support this yet. ");
     return;
   }
   const leagueType = leagueSettings.league;
+  if (predictionType === "winner") {
+    await saveWinnerPick(
+      res,
+      id,
+      body.league,
+      leagueType,
+      body.club ?? body.home_team,
+      body.gameStart,
+      parseWinnerScope(leagueSettings.winnerScope),
+      leagueSettings.seasonID,
+    );
+    return;
+  }
   const data = {
     leagueID: body.league,
     user: id,
     club: body.home_team,
     league: leagueType,
+    gameStart: body.gameStart,
     home: body.home,
     away: body.away,
   };
@@ -79,6 +93,7 @@ export default async function handler(
       .selectAll()
       .where("club", "=", body.home_team)
       .where("league", "=", leagueType)
+      .where("gameStart", "=", body.gameStart)
       .where("gameStart", ">", Date.now() / 1000)
       .where("opponent", "=", body.away_team)
       .executeTakeFirst()) === undefined
@@ -121,5 +136,163 @@ export default async function handler(
   console.log(
     `User ${id} predicted for match ${body.home_team}-${body.away_team} the score of ${body.home}-${body.away} in league ${body.league}`,
   );
+  res.status(200).end("Saved");
+}
+
+/**
+ * Saves a user's single "winner" prediction (the winner-type counterpart of
+ * the home/away score save above). A winner pick is a single participant
+ * reference, so it is stored in the `club` column of the prediction tables
+ * (home/away left null) for the "event" scope, or in the `data` table for the
+ * "overall" scope so it survives matchday archiving. Exactly one pick is kept
+ * per user (per event for "event" scope, per competition for "overall").
+ *
+ * @param {NextApiResponse} res - The response.
+ * @param {number} userId - The user ID.
+ * @param {number} league - The league ID.
+ * @param {string} leagueType - The league type.
+ * @param {string | undefined} pick - The picked participant.
+ * @param {number | undefined} gameStart - The event start.
+ * @param {"event" | "overall"} scope - The league's winner scope.
+ */
+async function saveWinnerPick(
+  res: NextApiResponse,
+  userId: number,
+  league: number,
+  leagueType: string,
+  pick: string | undefined,
+  gameStart: number | undefined,
+  scope: "event" | "overall",
+  seasonID: string | null,
+) {
+  if (!pick) {
+    res.status(400).end("Missing winner pick");
+    return;
+  }
+  if (scope === "event" && gameStart === undefined) {
+    res.status(400).end("Missing event start");
+    return;
+  }
+  const overallSeasonID = seasonID ?? "";
+  if (scope === "overall" && !overallSeasonID) {
+    res.status(400).end("This league's plugin has not declared a season ID");
+    return;
+  }
+  const eventStart = gameStart ?? 0;
+  const currentParticipantQuery = db
+    .selectFrom("clubs")
+    .select("club")
+    .where("club", "=", pick)
+    .where("league", "=", leagueType);
+  const isAnyCurrentParticipant =
+    (await (seasonID
+      ? currentParticipantQuery
+          .where("seasonID", "=", seasonID)
+          .executeTakeFirst()
+      : currentParticipantQuery.executeTakeFirst())) !== undefined;
+  const currentEventParticipantQuery = db
+    .selectFrom("clubs")
+    .select("club")
+    .where("club", "=", pick)
+    .where("league", "=", leagueType)
+    .where("gameStart", "=", eventStart);
+  const isCurrentEventParticipant =
+    gameStart !== undefined &&
+    (await (seasonID
+      ? currentEventParticipantQuery
+          .where("seasonID", "=", seasonID)
+          .executeTakeFirst()
+      : currentEventParticipantQuery.executeTakeFirst())) !== undefined;
+  const futureParticipantQuery = db
+    .selectFrom("futureClubs")
+    .select("club")
+    .where("club", "=", pick)
+    .where("league", "=", leagueType)
+    .where("gameStart", "=", eventStart);
+  const isFutureParticipant =
+    gameStart !== undefined &&
+    (await (seasonID
+      ? futureParticipantQuery
+          .where("seasonID", "=", seasonID)
+          .executeTakeFirst()
+      : futureParticipantQuery.executeTakeFirst())) !== undefined;
+
+  if (scope === "overall") {
+    // A single overall pick may be any participant of the competition.
+    const isAnyParticipant =
+      isAnyCurrentParticipant ||
+      (await db
+        .selectFrom("futureClubs")
+        .select("club")
+        .where("club", "=", pick)
+        .where("league", "=", leagueType)
+        .where("seasonID", "=", overallSeasonID)
+        .executeTakeFirst()) !== undefined ||
+      (await db
+        .selectFrom("historicalClubs")
+        .select("club")
+        .where("club", "=", pick)
+        .where("league", "=", leagueType)
+        .where("seasonID", "=", overallSeasonID)
+        .executeTakeFirst()) !== undefined;
+    if (!isAnyParticipant) {
+      res.status(400).end("Invalid participant");
+      return;
+    }
+    await db
+      .insertInto("data")
+      .values({
+        value1: winnerPickKey(league, userId, overallSeasonID),
+        value2: pick,
+      })
+      .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: pick }))
+      .execute();
+    console.log(
+      `User ${userId} picked overall winner ${pick} in league ${league}`,
+    );
+    res.status(200).end("Saved");
+    return;
+  }
+
+  // Per-event scope: keep exactly one pick for the relevant event.
+  if (isFutureParticipant) {
+    await db
+      .deleteFrom("futurePredictions")
+      .where("user", "=", userId)
+      .where("leagueID", "=", league)
+      .where("gameStart", "=", eventStart)
+      .execute();
+    await db
+      .insertInto("futurePredictions")
+      .values({
+        leagueID: league,
+        user: userId,
+        club: pick,
+        league: leagueType,
+        gameStart: eventStart,
+      })
+      .execute();
+  } else if (isCurrentEventParticipant) {
+    await db
+      .deleteFrom("predictions")
+      .where("user", "=", userId)
+      .where("leagueID", "=", league)
+      .where("gameStart", "=", eventStart)
+      .execute();
+    await db
+      .insertInto("predictions")
+      .values({
+        leagueID: league,
+        user: userId,
+        club: pick,
+        league: leagueType,
+        gameStart: eventStart,
+      })
+      .execute();
+  } else {
+    res.status(400).end("Invalid participant");
+    return;
+  }
+  console.log(`User ${userId} picked event winner ${pick} in league ${league}`);
   res.status(200).end("Saved");
 }

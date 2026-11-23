@@ -67,10 +67,16 @@ export interface leagueSettings {
   // gk/def/mid/att slots for backward compatibility.
   rosterSlots: string;
   // The prediction outcome type this league uses (see
-  // Modules/predictionTypes.ts). Defaults to "score" (home/away), the only
-  // outcome type with a full implementation today; "winner"/"ranking" are
-  // reserved for future reference plugins (Phase 6).
+  // Modules/predictionTypes.ts). Defaults to "score" (home/away); "winner"
+  // (a single winner pick) is also implemented, while "ranking" is reserved
+  // for a future reference plugin.
   predictionType: string;
+  // Plugin-supplied stable key for the active competition season.
+  seasonID: string | null;
+  // For the "winner" prediction type, whether the pick is per event/round
+  // ("event") or a single overall/season winner ("overall"). Defaults to
+  // "event"; ignored by "score" leagues. See Modules/predictionTypes.ts.
+  winnerScope: string;
 }
 export interface leagueUsers {
   leagueID: number;
@@ -155,6 +161,7 @@ export interface historicalTransfers {
 export interface clubs {
   club: string;
   fullName?: string;
+  seasonID?: string | null;
   gameStart: number;
   gameEnd: number;
   opponent?: string;
@@ -168,6 +175,7 @@ export interface clubs {
 export interface historicalClubs {
   club: string;
   fullName?: string;
+  seasonID?: string | null;
   gameStart: number;
   opponent?: string;
   teamScore?: number;
@@ -181,6 +189,7 @@ export interface historicalClubs {
 export interface futureClubs {
   club: string;
   fullName?: string;
+  seasonID?: string | null;
   gameStart: number;
   opponent?: string;
   league: string;
@@ -242,6 +251,7 @@ export interface predictions {
   user: number;
   club: string;
   league: string;
+  gameStart: number;
   home: number;
   away: number;
 }
@@ -262,6 +272,7 @@ export interface historicalPredictions {
   user: number;
   club: string;
   league: string;
+  gameStart: number;
   home: number;
   away: number;
 }

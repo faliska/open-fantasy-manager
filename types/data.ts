@@ -59,6 +59,8 @@ export type result = [
     // working unchanged).
     rosterSlots?: { key: string; label: string }[]; // The draftable slot types (e.g. F1 driver/constructor, tier buckets, ...)
     predictionType?: "score" | "winner" | "ranking"; // The prediction outcome type; defaults to "score" (home/away)
+    winnerScope?: "event" | "overall"; // For "winner": pick per event/round ("event") or a single overall winner ("overall"); defaults to "event"
+    seasonID?: string; // Stable plugin-supplied season key (e.g. "2026"); required for "overall" winner scoring
     [key: string]: unknown;
   }?, // This is an optional paramater added in 1.20.0 for settings
 ];

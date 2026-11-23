@@ -10,7 +10,10 @@ import plugins from "./data"; // This is the compiled plugins object
 import { downloadPicture } from "./pictures";
 import { sql } from "kysely";
 import fs from "fs";
-import { parsePredictionType } from "#Modules/predictionTypes";
+import {
+  parsePredictionType,
+  parseWinnerScope,
+} from "#Modules/predictionTypes";
 
 // Used to update all the data
 export async function updateData(
@@ -123,6 +126,8 @@ export async function updateData(
       update_points_after_game_end?: boolean;
       rosterSlots?: { key: string; label: string }[];
       predictionType?: string;
+      winnerScope?: string;
+      seasonID?: string;
     }?,
   ];
   type FailureType = ["FAILURE", "FAILURE", "FAILURE", "FAILURE", undefined];
@@ -163,12 +168,24 @@ export async function updateData(
   // those to every leagueSettings row of this league type so that
   // non-football competitions (e.g. Eurovision countries/acts) get their own
   // draftable slots and prediction type instead of the football defaults.
-  // Football plugins don't return these, so their leagues keep the defaults
-  // untouched (backward compatible).
+  // Football plugins don't return roster/prediction settings, so those
+  // defaults stay untouched. A missing seasonID is cleared because it cannot
+  // safely scope an overall-winner prediction.
   const leagueConfigUpdate: {
     rosterSlots?: string;
     predictionType?: string;
-  } = {};
+    winnerScope?: string;
+    seasonID: string | null;
+  } = { seasonID: null };
+  const rawSeasonID = run_settings?.seasonID;
+  const seasonID =
+    typeof rawSeasonID === "string" && rawSeasonID.trim()
+      ? rawSeasonID.trim()
+      : null;
+  if (rawSeasonID !== undefined && seasonID === null) {
+    console.error(`Plugin ${league} returned an invalid seasonID`);
+  }
+  leagueConfigUpdate.seasonID = seasonID;
   if (Array.isArray(run_settings?.rosterSlots)) {
     const validSlots = run_settings.rosterSlots.filter(
       (slot) =>
@@ -183,6 +200,9 @@ export async function updateData(
       run_settings.predictionType,
     );
   }
+  if (run_settings?.winnerScope !== undefined) {
+    leagueConfigUpdate.winnerScope = parseWinnerScope(run_settings.winnerScope);
+  }
   if (Object.keys(leagueConfigUpdate).length > 0) {
     await db
       .updateTable("leagueSettings")
@@ -193,6 +213,13 @@ export async function updateData(
     // plugin's roster/prediction shape immediately at creation time, instead
     // of waiting for the next update cycle (see pages/api/league/index.ts).
     for (const [key, value] of Object.entries(leagueConfigUpdate)) {
+      if (value === null) {
+        await db
+          .deleteFrom("data")
+          .where("value1", "=", `${key}${league}`)
+          .execute();
+        continue;
+      }
       await db
         .insertInto("data")
         .values({ value1: `${key}${league}`, value2: value })
@@ -318,6 +345,7 @@ export async function updateData(
             gameStart: fg.gameStart,
             opponent: fg.opponent,
             league: clubDataFromPlugin.league,
+            seasonID,
             fullName: clubDataFromPlugin.fullName || null,
           };
           if (fg.home !== undefined) {
@@ -328,6 +356,7 @@ export async function updateData(
                 oc.columns(["club", "league", "gameStart"]).doUpdateSet({
                   opponent: fg.opponent,
                   fullName: clubDataFromPlugin.fullName || null,
+                  seasonID,
                   home: fg.home ? 1 : 0,
                 }),
               )
@@ -359,6 +388,7 @@ export async function updateData(
                 oc.columns(["club", "league", "gameStart"]).doUpdateSet({
                   opponent: fg.opponent,
                   fullName: clubDataFromPlugin.fullName || null,
+                  seasonID,
                   home,
                 }),
               )
@@ -387,11 +417,27 @@ export async function updateData(
       // Transfer predictions
       await db
         .insertInto("predictions")
-        .columns(["leagueID", "user", "club", "league", "home", "away"])
+        .columns([
+          "leagueID",
+          "user",
+          "club",
+          "league",
+          "gameStart",
+          "home",
+          "away",
+        ])
         .expression((eb) =>
           eb
             .selectFrom("futurePredictions")
-            .select(["leagueID", "user", "club", "league", "home", "away"])
+            .select([
+              "leagueID",
+              "user",
+              "club",
+              "league",
+              "gameStart",
+              "home",
+              "away",
+            ])
             .where("club", "=", clubCache)
             .where("league", "=", clubDataFromPlugin.league)
             .where("gameStart", "=", clubDataFromPlugin.gameStart),
@@ -408,20 +454,25 @@ export async function updateData(
 
       const previousDbClub = await db
         .selectFrom("clubs")
-        .select(["gameStart", "gameEnd"])
+        .select(["gameStart", "gameEnd", "seasonID"])
         .where("club", "=", clubCache)
         .where("league", "=", clubDataFromPlugin.league)
         .executeTakeFirst();
+      const isNewSeason =
+        previousDbClub !== undefined && previousDbClub.seasonID !== seasonID;
       const previousDataGameStart = previousDbClub?.gameStart ?? Infinity;
       const previousDataGameEnd = previousDbClub?.gameEnd ?? Infinity;
 
-      clubDone = !(
-        Math.min(clubDataFromPlugin.gameStart, previousDataGameStart) >=
-          currentTime || newTransfer
-      );
-      gameDone =
-        lastUpdateTimestamp >
-        Math.max(previousDataGameEnd, clubDataFromPlugin.gameEnd);
+      clubDone =
+        isNewSeason ||
+        !(
+          Math.min(clubDataFromPlugin.gameStart, previousDataGameStart) >=
+            currentTime || newTransfer
+        );
+      gameDone = isNewSeason
+        ? false
+        : lastUpdateTimestamp >
+          Math.max(previousDataGameEnd, clubDataFromPlugin.gameEnd);
       const home =
         clubDataFromPlugin.home !== undefined
           ? clubDataFromPlugin.home
@@ -451,6 +502,7 @@ export async function updateData(
           gameEnd: clubDataFromPlugin.gameEnd,
           opponent: clubDataFromPlugin.opponent,
           league: clubDataFromPlugin.league,
+          seasonID,
           exists: 1,
           fullName: clubDataFromPlugin.fullName || null,
           teamScore: null, // Default, updated later if applicable
@@ -462,7 +514,17 @@ export async function updateData(
             // gameStart, gameEnd, opponent might be updated conditionally below
             exists: 1,
             league: clubDataFromPlugin.league, // In case league changed for a club (unlikely)
+            seasonID,
             fullName: clubDataFromPlugin.fullName || null,
+            ...(isNewSeason
+              ? {
+                  gameStart: clubDataFromPlugin.gameStart,
+                  gameEnd: clubDataFromPlugin.gameEnd,
+                  opponent: clubDataFromPlugin.opponent,
+                  teamScore: null,
+                  opponentScore: null,
+                }
+              : {}),
           }),
         )
         .execute();
@@ -476,7 +538,7 @@ export async function updateData(
         .where("league", "=", clubDataFromPlugin.league)
         .execute();
 
-      if (!clubDone) {
+      if (isNewSeason || !clubDone) {
         await db
           .updateTable("clubs")
           .set({
@@ -912,6 +974,7 @@ async function endMatchday(league: string): Promise<void> {
     .columns([
       "club",
       "fullName",
+      "seasonID",
       "gameStart",
       "opponent",
       "teamScore",
@@ -927,6 +990,7 @@ async function endMatchday(league: string): Promise<void> {
         .select([
           "club",
           "fullName",
+          "seasonID",
           "gameStart",
           "opponent",
           "teamScore",
@@ -943,7 +1007,16 @@ async function endMatchday(league: string): Promise<void> {
   // Archive predictions
   await db
     .insertInto("historicalPredictions")
-    .columns(["matchday", "leagueID", "user", "club", "league", "home", "away"])
+    .columns([
+      "matchday",
+      "leagueID",
+      "user",
+      "club",
+      "league",
+      "gameStart",
+      "home",
+      "away",
+    ])
     .expression((eb) =>
       eb
         .selectFrom("predictions")
@@ -960,6 +1033,7 @@ async function endMatchday(league: string): Promise<void> {
           "user",
           "club",
           "league",
+          "gameStart",
           "home",
           "away",
         ]),

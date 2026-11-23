@@ -5,7 +5,14 @@ import { parseFormation, parseRosterSlots } from "../Modules/rosterSlots";
 import {
   isImplementedPredictionType,
   parsePredictionType,
+  parseWinnerScope,
 } from "../Modules/predictionTypes";
+import {
+  aggregateScores,
+  resolveWinner,
+  winnerPredictionPoints,
+} from "../Modules/winnerPredictions";
+import { winnerPickKey } from "../Modules/predictions";
 
 async function top11(userID: number, leagueID: number) {
   const leagueSettings = await db
@@ -59,9 +66,7 @@ async function top11(userID: number, leagueID: number) {
       .updateTable("squad")
       .set({
         position:
-          remaining !== undefined && remaining > 0
-            ? player.position
-            : "bench",
+          remaining !== undefined && remaining > 0 ? player.position : "bench",
       })
       .where("playeruid", "=", player.playeruid)
       .where("leagueID", "=", leagueID)
@@ -137,6 +142,7 @@ export interface predictions_raw {
   club: string;
   home: number | null;
   away: number | null;
+  gameStart?: number;
 }
 /**
  * Calculates the total prediction points based on the provided predictions and actual game results.
@@ -166,7 +172,11 @@ export function calcPredicitionPointsRaw(
       if (game.home === null || game.away === null) {
         continue;
       }
-      if (prediction.club == game.club) {
+      if (
+        prediction.club == game.club &&
+        (prediction.gameStart === undefined ||
+          prediction.gameStart === game.gameStart)
+      ) {
         // Checks if the score was exactly right
         if (prediction.home === game.home && prediction.away === game.away) {
           points += settings.predictExact;
@@ -204,11 +214,14 @@ export async function calcHistoricalPredictionPoints(
   if (settings === undefined) {
     return 0;
   }
-  // Only the "score" prediction type has scoring logic implemented today
-  // (see Modules/predictionTypes.ts); other configured types score 0 until
-  // Phase 6 adds their dedicated implementation.
-  if (!isImplementedPredictionType(parsePredictionType(settings.predictionType))) {
+  // "score" runs the classic home/away logic below. "winner" has its own
+  // scoring (single winner pick); see calcHistoricalWinnerPredictionPoints.
+  const predictionType = parsePredictionType(settings.predictionType);
+  if (!isImplementedPredictionType(predictionType)) {
     return 0;
+  }
+  if (predictionType === "winner") {
+    return calcHistoricalWinnerPredictionPoints(matchday, settings);
   }
   const predictions = await db
     .selectFrom("historicalPredictions")
@@ -229,6 +242,7 @@ export async function calcHistoricalPredictionPoints(
     home: e.teamScore,
     away: e.opponentScore,
     club: e.club,
+    gameStart: e.gameStart,
   }));
   return calcPredicitionPointsRaw(predictions, games, settings);
 }
@@ -249,8 +263,12 @@ export async function calcPredictionsPointsNow(
   if (settings === undefined) {
     return 0;
   }
-  if (!isImplementedPredictionType(parsePredictionType(settings.predictionType))) {
+  const predictionType = parsePredictionType(settings.predictionType);
+  if (!isImplementedPredictionType(predictionType)) {
     return 0;
+  }
+  if (predictionType === "winner") {
+    return calcWinnerPredictionsPointsNow(user, settings);
   }
   // Changes all the nulls to 0's to prevent invalid predictions from existing
   await db
@@ -279,8 +297,235 @@ export async function calcPredictionsPointsNow(
     club: e.club,
     home: e.teamScore,
     away: e.opponentScore,
+    gameStart: e.gameStart,
   }));
   return calcPredicitionPointsRaw(predictions, games, settings);
+}
+/**
+ * Reads a user's single overall winner pick, stored in the `data` table so it
+ * survives matchday archiving.
+ *
+ * @param {number} leagueID - The league ID.
+ * @param {number} user - The user ID.
+ * @return {Promise<string | null>} The picked participant, or null.
+ */
+async function getWinnerPick(
+  leagueID: number,
+  user: number,
+  seasonID: string,
+): Promise<string | null> {
+  const stored = await db
+    .selectFrom("data")
+    .select("value2")
+    .where("value1", "=", winnerPickKey(leagueID, user, seasonID))
+    .executeTakeFirst();
+  return stored?.value2 ?? null;
+}
+
+/**
+ * Whether every event/round of a league has concluded (no future events
+ * scheduled and no current event still open). Used to score the "overall"
+ * winner exactly once, when the whole competition is over.
+ *
+ * @param {string} league - The league type.
+ * @return {Promise<boolean>} True if the competition has concluded.
+ */
+async function isCompetitionConcluded(
+  league: string,
+  seasonID: string,
+): Promise<boolean> {
+  const activeSeason = await db
+    .selectFrom("leagueSettings")
+    .select("seasonID")
+    .where("league", "=", league)
+    .executeTakeFirst();
+  if (activeSeason && activeSeason.seasonID !== seasonID) {
+    return true;
+  }
+  const now = Date.now() / 1000;
+  const future = await db
+    .selectFrom("futureClubs")
+    .select("club")
+    .where("league", "=", league)
+    .where("seasonID", "=", seasonID)
+    .limit(1)
+    .executeTakeFirst();
+  if (future) return false;
+  const openCurrent = await db
+    .selectFrom("clubs")
+    .select("club")
+    .where("league", "=", league)
+    .where("seasonID", "=", seasonID)
+    .where("gameEnd", ">", now)
+    .limit(1)
+    .executeTakeFirst();
+  return openCurrent === undefined;
+}
+
+/**
+ * Live "winner" prediction points for a user. For the "event" scope the pick
+ * is scored against the winner of the current event; for the "overall" scope
+ * points are awarded only once the whole competition has concluded, against
+ * the participant with the highest cumulative score.
+ *
+ * @param {leagueUsers} user - The user.
+ * @param {leagueSettings} settings - The league settings.
+ * @return {Promise<number>} The prediction points.
+ */
+async function calcWinnerPredictionsPointsNow(
+  user: Selectable<LeagueUsers>,
+  settings: Selectable<LeagueSettings>,
+): Promise<number> {
+  const scope = parseWinnerScope(settings.winnerScope);
+  if (scope === "overall") {
+    const seasonID = settings.seasonID;
+    if (
+      !seasonID ||
+      !(await isCompetitionConcluded(settings.league, seasonID))
+    ) {
+      return 0;
+    }
+    const historical = await db
+      .selectFrom("historicalClubs")
+      .select(["club", "teamScore"])
+      .where("league", "=", settings.league)
+      .where("seasonID", "=", seasonID)
+      .execute();
+    const current = await db
+      .selectFrom("clubs")
+      .select(["club", "teamScore"])
+      .where("league", "=", settings.league)
+      .where("seasonID", "=", seasonID)
+      .execute();
+    const actualWinner = resolveWinner(
+      aggregateScores([...historical, ...current]),
+    );
+    const pick = await getWinnerPick(user.leagueID, user.user, seasonID);
+    return winnerPredictionPoints(pick, actualWinner, settings);
+  }
+  const currentQuery = db
+    .selectFrom("clubs")
+    .select(["club", "teamScore", "gameStart"])
+    .where("league", "=", settings.league);
+  const current = settings.seasonID
+    ? await currentQuery.where("seasonID", "=", settings.seasonID).execute()
+    : await currentQuery.execute();
+  const pickRows = await db
+    .selectFrom("predictions")
+    .select(["club", "gameStart"])
+    .where("user", "=", user.user)
+    .where("leagueID", "=", user.leagueID)
+    .execute();
+  const currentByEvent = new Map<number, typeof current>();
+  const picksByEvent = new Map<number, string>();
+  for (const participant of current) {
+    const event = currentByEvent.get(participant.gameStart) ?? [];
+    event.push(participant);
+    currentByEvent.set(participant.gameStart, event);
+  }
+  for (const pick of pickRows) {
+    picksByEvent.set(pick.gameStart, pick.club);
+  }
+  let points = 0;
+  for (const [gameStart, participants] of Array.from(currentByEvent)) {
+    points += winnerPredictionPoints(
+      picksByEvent.get(gameStart),
+      resolveWinner(participants),
+      settings,
+    );
+  }
+  return points;
+}
+
+/**
+ * Historical "winner" prediction points for a finalized matchday. Mirrors the
+ * live path: "event" scores the pick against that archived event's winner,
+ * "overall" awards once on the final matchday against the cumulative winner.
+ *
+ * @param {points} matchday - The finalized matchday record.
+ * @param {leagueSettings} settings - The league settings.
+ * @return {Promise<number>} The prediction points.
+ */
+async function calcHistoricalWinnerPredictionPoints(
+  matchday: Selectable<Points>,
+  settings: Selectable<LeagueSettings>,
+): Promise<number> {
+  const scope = parseWinnerScope(settings.winnerScope);
+  if (scope === "overall") {
+    const archivedSeason = await db
+      .selectFrom("historicalClubs")
+      .select("seasonID")
+      .where("league", "=", settings.league)
+      .where("time", "=", matchday.time)
+      .executeTakeFirst();
+    const seasonID = archivedSeason?.seasonID;
+    if (
+      !seasonID ||
+      !(await isCompetitionConcluded(settings.league, seasonID))
+    ) {
+      return 0;
+    }
+    const latestSeasonEvent = await db
+      .selectFrom("historicalClubs")
+      .select((eb) => eb.fn.max("time").as("time"))
+      .where("league", "=", settings.league)
+      .where("seasonID", "=", seasonID)
+      .executeTakeFirst();
+    if (latestSeasonEvent?.time !== matchday.time) return 0;
+    const historical = await db
+      .selectFrom("historicalClubs")
+      .select(["club", "teamScore"])
+      .where("league", "=", settings.league)
+      .where("seasonID", "=", seasonID)
+      .execute();
+    const current = await db
+      .selectFrom("clubs")
+      .select(["club", "teamScore"])
+      .where("league", "=", settings.league)
+      .where("seasonID", "=", seasonID)
+      .execute();
+    const actualWinner = resolveWinner(
+      aggregateScores([...historical, ...current]),
+    );
+    const pick = await getWinnerPick(
+      matchday.leagueID,
+      matchday.user,
+      seasonID,
+    );
+    return winnerPredictionPoints(pick, actualWinner, settings);
+  }
+  const games = await db
+    .selectFrom("historicalClubs")
+    .select(["club", "teamScore", "gameStart"])
+    .where("league", "=", settings.league)
+    .where("time", "=", matchday.time)
+    .execute();
+  const pickRows = await db
+    .selectFrom("historicalPredictions")
+    .select(["club", "gameStart"])
+    .where("user", "=", matchday.user)
+    .where("leagueID", "=", matchday.leagueID)
+    .where("matchday", "=", matchday.matchday)
+    .execute();
+  const gamesByEvent = new Map<number, typeof games>();
+  const picksByEvent = new Map<number, string>();
+  for (const participant of games) {
+    const event = gamesByEvent.get(participant.gameStart) ?? [];
+    event.push(participant);
+    gamesByEvent.set(participant.gameStart, event);
+  }
+  for (const pick of pickRows) {
+    picksByEvent.set(pick.gameStart, pick.club);
+  }
+  let points = 0;
+  for (const [gameStart, participants] of Array.from(gamesByEvent)) {
+    points += winnerPredictionPoints(
+      picksByEvent.get(gameStart),
+      resolveWinner(participants),
+      settings,
+    );
+  }
+  return points;
 }
 /**
  * Calculates and updates the points for the specified league.

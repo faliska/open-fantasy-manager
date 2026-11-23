@@ -71,6 +71,7 @@ describe("Eurovision plugin output", () => {
       | undefined;
     expect(rosterSlots?.map((s) => s.key)).toEqual(tierKeys);
     expect(settings?.predictionType).toBe("winner");
+    expect(settings?.seasonID).toBe("2024");
   });
 });
 
@@ -91,16 +92,17 @@ describe("Eurovision config plugs into the generalized modules", () => {
     expect(formation).toEqual({ favorite: 1, contender: 1, darkhorse: 1 });
   });
 
-  it("resolves the declared prediction type as a known-but-deferred outcome", async () => {
+  it("resolves the declared prediction type as an implemented winner outcome", async () => {
     const [, , , , settings] = await runPlugin();
     const predictionType = parsePredictionType(
       settings?.predictionType as string,
     );
     // "winner" is a recognized outcome type...
     expect(predictionType).toBe("winner");
-    // ...whose scoring subsystem is intentionally deferred to a later phase,
-    // so the engine degrades safely instead of mis-scoring it as home/away.
-    expect(isImplementedPredictionType(predictionType)).toBe(false);
+    // ...and its scoring subsystem is now implemented (see
+    // Modules/winnerPredictions.ts), so the engine scores it as a single
+    // winner pick instead of degrading to home/away.
+    expect(isImplementedPredictionType(predictionType)).toBe(true);
   });
 });
 
@@ -135,6 +137,7 @@ describe("Eurovision core loop: participant -> squad -> event scoring", () => {
         starredPercentage: 100,
         rosterSlots: JSON.stringify(settings?.rosterSlots),
         predictionType: String(settings?.predictionType),
+        seasonID: String(settings?.seasonID),
       })
       .execute();
     await db

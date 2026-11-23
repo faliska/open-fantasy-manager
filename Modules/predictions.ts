@@ -4,10 +4,30 @@ import db from "#database";
 import {
   isImplementedPredictionType,
   parsePredictionType,
+  parseWinnerScope,
 } from "#Modules/predictionTypes";
+import { aggregateScores, resolveWinner } from "#Modules/winnerPredictions";
 
 /**
- * Retrieves predictions for a given league and matchday.
+ * The `data`-table key under which a user's single "overall" winner pick is
+ * stored. The `data` table is used (instead of the per-matchday prediction
+ * tables) so the pick survives matchday archiving.
+ *
+ * @param {number} leagueID - The league ID.
+ * @param {number} user - The user ID.
+ * @param {string} seasonID - The plugin's season key.
+ * @return {string} The storage key.
+ */
+export function winnerPickKey(
+  leagueID: number,
+  user: number,
+  seasonID: string,
+): string {
+  return `winnerPick${leagueID}_${user}_${encodeURIComponent(seasonID)}`;
+}
+
+/**
+ * Retrieves score predictions for a given league and matchday.
  *
  * @param {number} user - The user ID.
  * @param {number} league - The league ID.
@@ -29,13 +49,14 @@ export const get_predictions = async (
   const leagueType = leagueSettings ? leagueSettings.league : "";
   if (checkUpdate) checkUpdate(leagueType);
   // The home/away score queries below only make sense for the "score"
-  // prediction type (see Modules/predictionTypes.ts). Other outcome types
-  // (winner/ranking) don't have a storage/query implementation yet, so
-  // return no predictions rather than run a query against the wrong shape.
+  // prediction type (see Modules/predictionTypes.ts). "winner" leagues use a
+  // dedicated reader (get_winner_predictions), and unimplemented outcome
+  // types have no storage/query yet, so both return no score predictions
+  // here rather than run a query against the wrong shape.
+  const predictionType = parsePredictionType(leagueSettings?.predictionType);
   if (
-    !isImplementedPredictionType(
-      parsePredictionType(leagueSettings?.predictionType),
-    )
+    !isImplementedPredictionType(predictionType) ||
+    predictionType === "winner"
   ) {
     return [];
   }
@@ -94,6 +115,7 @@ export const get_predictions = async (
         AND historicalPredictions.league = ${leagueType}
         AND historicalPredictions.user = ${user}
         AND historicalPredictions.leagueID = ${league}
+        AND historicalPredictions.gameStart = historicalClubs.gameStart
         LEFT OUTER JOIN historicalClubs AS opponent ON opponent.club = historicalClubs.opponent
         AND opponent.league = historicalClubs.league
         AND opponent.time = historicalClubs.time
@@ -123,6 +145,7 @@ export const get_predictions = async (
       AND predictions.league = ${leagueType}
       AND predictions.user = ${user}
       AND predictions.leagueID = ${league}
+      AND predictions.gameStart = clubs.gameStart
       LEFT OUTER JOIN clubs AS opponent ON opponent.club = clubs.opponent
       AND opponent.league = clubs.league
     WHERE 
@@ -132,4 +155,203 @@ export const get_predictions = async (
       gameStart`
     .execute(db)
     .then((e) => e.rows);
+};
+
+export interface WinnerCandidate {
+  club: string;
+  name: string | null;
+  teamScore: number | null;
+}
+
+export interface WinnerPredictionView {
+  candidates: WinnerCandidate[]; // The participants the user can pick from
+  pick: string | null; // The participant the user currently picked
+  actualWinner: string | null; // The current/decided winner, if any
+  winnerScope: "event" | "overall";
+  events: WinnerEventPredictionView[];
+}
+
+export interface WinnerEventPredictionView {
+  gameStart: number;
+  candidates: WinnerCandidate[];
+  pick: string | null;
+  actualWinner: string | null;
+}
+
+/**
+ * Reads the "winner" prediction state for a user in a league: the pickable
+ * participants (with their current scores), the user's current pick, and who
+ * is currently winning. This is the read side of the single-winner-pick loop,
+ * the winner-type counterpart to get_predictions (home/away scores).
+ *
+ * @param {number} user - The user ID.
+ * @param {number} league - The league ID.
+ * @return {Promise<WinnerPredictionView>} The winner prediction view.
+ */
+export const get_winner_predictions = async (
+  user: number,
+  league: number,
+): Promise<WinnerPredictionView> => {
+  const leagueSettings = await db
+    .selectFrom("leagueSettings")
+    .select(["league", "predictionType", "winnerScope", "seasonID"])
+    .where("leagueID", "=", league)
+    .executeTakeFirst();
+  const scope = parseWinnerScope(leagueSettings?.winnerScope);
+  if (
+    !leagueSettings ||
+    parsePredictionType(leagueSettings.predictionType) !== "winner"
+  ) {
+    return {
+      candidates: [],
+      pick: null,
+      actualWinner: null,
+      winnerScope: scope,
+      events: [],
+    };
+  }
+  if (scope === "overall") {
+    if (!leagueSettings.seasonID) {
+      return {
+        candidates: [],
+        pick: null,
+        actualWinner: null,
+        winnerScope: scope,
+        events: [],
+      };
+    }
+    const [current, future, historical, stored] = await Promise.all([
+      db
+        .selectFrom("clubs")
+        .select(["club", "fullName as name", "teamScore"])
+        .where("league", "=", leagueSettings.league)
+        .where("seasonID", "=", leagueSettings.seasonID)
+        .execute(),
+      db
+        .selectFrom("futureClubs")
+        .select(["club", "fullName as name"])
+        .where("league", "=", leagueSettings.league)
+        .where("seasonID", "=", leagueSettings.seasonID)
+        .execute(),
+      db
+        .selectFrom("historicalClubs")
+        .select(["club", "fullName as name", "teamScore"])
+        .where("league", "=", leagueSettings.league)
+        .where("seasonID", "=", leagueSettings.seasonID)
+        .execute(),
+      db
+        .selectFrom("data")
+        .select("value2")
+        .where(
+          "value1",
+          "=",
+          winnerPickKey(league, user, leagueSettings.seasonID),
+        )
+        .executeTakeFirst(),
+    ]);
+    const totals = aggregateScores([...historical, ...current]);
+    const names = new Map<string, string | null>();
+    for (const candidate of [...historical, ...current, ...future]) {
+      if (!names.has(candidate.club) || candidate.name) {
+        names.set(candidate.club, candidate.name);
+      }
+    }
+    const eventCandidates = new Map<string, WinnerCandidate>(
+      totals.map(({ club, teamScore }) => [
+        club,
+        { club, name: names.get(club) ?? null, teamScore },
+      ]),
+    );
+    for (const candidate of future) {
+      if (!eventCandidates.has(candidate.club)) {
+        eventCandidates.set(candidate.club, { ...candidate, teamScore: null });
+      }
+    }
+    return {
+      candidates: Array.from(eventCandidates.values()),
+      pick: stored?.value2 ?? null,
+      actualWinner: resolveWinner(totals),
+      winnerScope: scope,
+      events: [],
+    };
+  }
+  if (scope === "event") {
+    const currentQuery = db
+      .selectFrom("clubs")
+      .select(["club", "fullName as name", "teamScore", "gameStart"])
+      .where("league", "=", leagueSettings.league);
+    const futureQuery = db
+      .selectFrom("futureClubs")
+      .select(["club", "fullName as name", "gameStart"])
+      .where("league", "=", leagueSettings.league);
+    const [current, future, currentPicks, futurePicks] = await Promise.all([
+      leagueSettings.seasonID
+        ? currentQuery.where("seasonID", "=", leagueSettings.seasonID).execute()
+        : currentQuery.execute(),
+      leagueSettings.seasonID
+        ? futureQuery.where("seasonID", "=", leagueSettings.seasonID).execute()
+        : futureQuery.execute(),
+      db
+        .selectFrom("predictions")
+        .select(["club", "gameStart"])
+        .where("user", "=", user)
+        .where("leagueID", "=", league)
+        .execute(),
+      db
+        .selectFrom("futurePredictions")
+        .select(["club", "gameStart"])
+        .where("user", "=", user)
+        .where("leagueID", "=", league)
+        .execute(),
+    ]);
+    const gameStarts = Array.from(
+      new Set([
+        ...current.map((candidate) => candidate.gameStart),
+        ...future.map((candidate) => candidate.gameStart),
+      ]),
+    ).sort((a, b) => a - b);
+    const events = gameStarts.map((gameStart) => {
+      const eventCandidates = new Map<string, WinnerCandidate>();
+      for (const candidate of [
+        ...current.filter((entry) => entry.gameStart === gameStart),
+        ...future
+          .filter((entry) => entry.gameStart === gameStart)
+          .map((entry) => ({ ...entry, teamScore: null })),
+      ]) {
+        if (!eventCandidates.has(candidate.club)) {
+          eventCandidates.set(candidate.club, candidate);
+        }
+      }
+      const candidates = Array.from(eventCandidates.values());
+      const pick =
+        currentPicks.find((entry) => entry.gameStart === gameStart)?.club ??
+        futurePicks.find((entry) => entry.gameStart === gameStart)?.club ??
+        null;
+      return {
+        gameStart,
+        candidates,
+        pick,
+        actualWinner: resolveWinner(
+          current
+            .filter((entry) => entry.gameStart === gameStart)
+            .map(({ club, teamScore }) => ({ club, teamScore })),
+        ),
+      };
+    });
+    const firstEvent = events[0];
+    return {
+      candidates: firstEvent?.candidates ?? [],
+      pick: firstEvent?.pick ?? null,
+      actualWinner: firstEvent?.actualWinner ?? null,
+      winnerScope: scope,
+      events,
+    };
+  }
+  return {
+    candidates: [],
+    pick: null,
+    actualWinner: null,
+    winnerScope: scope,
+    events: [],
+  };
 };

@@ -38,6 +38,7 @@ export interface Clubs {
   league: string;
   opponent: string | null;
   opponentScore: number | null;
+  seasonID: string | null;
   teamScore: number | null;
 }
 
@@ -67,6 +68,7 @@ export interface FutureClubs {
   home: number | null;
   league: string;
   opponent: string | null;
+  seasonID: string | null;
 }
 
 export interface FuturePredictions {
@@ -88,6 +90,7 @@ export interface HistoricalClubs {
   league: string;
   opponent: string | null;
   opponentScore: number | null;
+  seasonID: string | null;
   teamScore: number | null;
   time: number;
 }
@@ -113,6 +116,7 @@ export interface HistoricalPlayers {
 export interface HistoricalPredictions {
   away: number | null;
   club: string;
+  gameStart: Generated<number>;
   home: number | null;
   league: string;
   leagueID: number;
@@ -159,10 +163,12 @@ export interface LeagueSettings {
   predictionType: Generated<string>;
   predictWinner: Generated<number>;
   rosterSlots: Generated<string>;
+  seasonID: string | null;
   starredPercentage: Generated<number>;
   startMoney: Generated<number>;
   top11: Generated<number>;
   transfers: Generated<number>;
+  winnerScope: Generated<string>;
 }
 
 export interface LeagueUsers {
@@ -227,6 +233,7 @@ export interface Points {
 export interface Predictions {
   away: number | null;
   club: string;
+  gameStart: Generated<number>;
   home: number | null;
   league: string;
   leagueID: number;
