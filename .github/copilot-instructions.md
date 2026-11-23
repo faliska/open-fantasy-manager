@@ -280,10 +280,9 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
      `Modules/winnerPredictions.ts`; read side `get_winner_predictions` in
      `Modules/predictions.ts`. Tests in `scripts/winnerPredictions.spec.ts`.
    - Deferred steps still open:
-     - [ ] **Winner ties**: the resolver currently chooses the participant
-           with the lexicographically smallest key; update it so any participant
-           tied for the highest score is accepted as a correct pick (the chosen
-           product rule).
+     - [x] **Winner ties**: any participant tied for the highest score is
+           accepted as a correct pick; the read API exposes all tied leaders
+           in `actualWinners` while retaining `actualWinner` for compatibility.
      - [ ] **`winner` UI**: a winner-pick input in `components/Prediction.tsx`
            / the predictions page (currently backend + API only; no dedicated UI).
      - [ ] **`ranking` outcome type end-to-end** (order-of-finish), same

@@ -37,23 +37,23 @@ describe("winnerPredictions pure helpers", () => {
         { club: "B", teamScore: 250 },
         { club: "C", teamScore: null },
       ]),
-    ).toBe("B");
+    ).toEqual(["B"]);
   });
-  it("resolveWinner returns null when nobody has scored", () => {
+  it("resolveWinner returns no winners when nobody has scored", () => {
     expect(
       resolveWinner([
         { club: "A", teamScore: null },
         { club: "B", teamScore: null },
       ]),
-    ).toBeNull();
+    ).toEqual([]);
   });
-  it("resolveWinner breaks ties deterministically by key", () => {
+  it("resolveWinner includes every participant tied for the highest score", () => {
     expect(
       resolveWinner([
         { club: "B", teamScore: 10 },
         { club: "A", teamScore: 10 },
       ]),
-    ).toBe("A");
+    ).toEqual(["A", "B"]);
   });
   it("aggregateScores sums per participant across events", () => {
     const totals = aggregateScores([
@@ -61,13 +61,23 @@ describe("winnerPredictions pure helpers", () => {
       { club: "A", teamScore: 120 },
       { club: "B", teamScore: 150 },
     ]);
-    expect(resolveWinner(totals)).toBe("A");
+    expect(resolveWinner(totals)).toEqual(["A"]);
   });
   it("winnerPredictionPoints awards only on an exact match", () => {
-    expect(winnerPredictionPoints("A", "A", { predictWinner: 7 })).toBe(7);
-    expect(winnerPredictionPoints("A", "B", { predictWinner: 7 })).toBe(0);
-    expect(winnerPredictionPoints(null, "A", { predictWinner: 7 })).toBe(0);
-    expect(winnerPredictionPoints("A", null, { predictWinner: 7 })).toBe(0);
+    expect(winnerPredictionPoints("A", ["A"], { predictWinner: 7 })).toBe(7);
+    expect(winnerPredictionPoints("A", ["B"], { predictWinner: 7 })).toBe(0);
+    expect(winnerPredictionPoints(null, ["A"], { predictWinner: 7 })).toBe(0);
+    expect(winnerPredictionPoints("A", [], { predictWinner: 7 })).toBe(0);
+  });
+  it("awards points for any participant tied at the highest score", () => {
+    const tiedWinners = resolveWinner([
+      { club: "B", teamScore: 10 },
+      { club: "A", teamScore: 10 },
+      { club: "C", teamScore: 5 },
+    ]);
+    expect(winnerPredictionPoints("B", tiedWinners, { predictWinner: 7 })).toBe(
+      7,
+    );
   });
 });
 
@@ -123,6 +133,19 @@ describe("calcPredictionsPointsNow winner (event scope)", () => {
       .values({ leagueID: 1, user: 1, club: "B", league: "win" })
       .execute();
     expect(await calcPredictionsPointsNow(winnerUser)).toBe(0);
+  });
+  it("awards points when the event winner is tied", async () => {
+    await db
+      .updateTable("clubs")
+      .set({ teamScore: 300 })
+      .where("club", "=", "B")
+      .where("league", "=", "win")
+      .execute();
+    await db
+      .insertInto("predictions")
+      .values({ leagueID: 1, user: 1, club: "B", league: "win" })
+      .execute();
+    expect(await calcPredictionsPointsNow(winnerUser)).toBe(7);
   });
   it("awards 0 with no pick", async () => {
     expect(await calcPredictionsPointsNow(winnerUser)).toBe(0);
@@ -327,6 +350,7 @@ describe("calcPredictionsPointsNow winner (overall scope)", () => {
     const view = await get_winner_predictions(1, 1);
     expect(view.pick).toBe("A");
     expect(view.actualWinner).toBe("A");
+    expect(view.actualWinners).toEqual(["A"]);
     expect(view.candidates.find((candidate) => candidate.club === "B")).toEqual(
       {
         club: "B",
@@ -334,6 +358,27 @@ describe("calcPredictionsPointsNow winner (overall scope)", () => {
         teamScore: 150,
       },
     );
+  });
+  it("awards an overall pick when its participant is tied for first", async () => {
+    await db
+      .insertInto("historicalClubs")
+      .values({
+        club: "B",
+        league: "ov",
+        seasonID: "2026",
+        gameStart: 0,
+        time: 2,
+        teamScore: 50,
+      })
+      .execute();
+    await db
+      .updateTable("data")
+      .set({ value2: "B" })
+      .where("value1", "=", winnerPickKey(1, 1, "2026"))
+      .execute();
+    expect(await calcPredictionsPointsNow(winnerUser)).toBe(5);
+    const view = await get_winner_predictions(1, 1);
+    expect(view.actualWinners).toEqual(["A", "B"]);
   });
   it("awards 0 while an event is still pending", async () => {
     await db

@@ -166,7 +166,8 @@ export interface WinnerCandidate {
 export interface WinnerPredictionView {
   candidates: WinnerCandidate[]; // The participants the user can pick from
   pick: string | null; // The participant the user currently picked
-  actualWinner: string | null; // The current/decided winner, if any
+  actualWinner: string | null; // First current winner, retained for compatibility
+  actualWinners: string[]; // All participants tied for the highest score
   winnerScope: "event" | "overall";
   events: WinnerEventPredictionView[];
 }
@@ -176,6 +177,7 @@ export interface WinnerEventPredictionView {
   candidates: WinnerCandidate[];
   pick: string | null;
   actualWinner: string | null;
+  actualWinners: string[];
 }
 
 /**
@@ -206,6 +208,7 @@ export const get_winner_predictions = async (
       candidates: [],
       pick: null,
       actualWinner: null,
+      actualWinners: [],
       winnerScope: scope,
       events: [],
     };
@@ -216,6 +219,7 @@ export const get_winner_predictions = async (
         candidates: [],
         pick: null,
         actualWinner: null,
+        actualWinners: [],
         winnerScope: scope,
         events: [],
       };
@@ -267,10 +271,12 @@ export const get_winner_predictions = async (
         eventCandidates.set(candidate.club, { ...candidate, teamScore: null });
       }
     }
+    const actualWinners = resolveWinner(totals);
     return {
       candidates: Array.from(eventCandidates.values()),
       pick: stored?.value2 ?? null,
-      actualWinner: resolveWinner(totals),
+      actualWinner: actualWinners[0] ?? null,
+      actualWinners,
       winnerScope: scope,
       events: [],
     };
@@ -327,15 +333,17 @@ export const get_winner_predictions = async (
         currentPicks.find((entry) => entry.gameStart === gameStart)?.club ??
         futurePicks.find((entry) => entry.gameStart === gameStart)?.club ??
         null;
+      const actualWinners = resolveWinner(
+        current
+          .filter((entry) => entry.gameStart === gameStart)
+          .map(({ club, teamScore }) => ({ club, teamScore })),
+      );
       return {
         gameStart,
         candidates,
         pick,
-        actualWinner: resolveWinner(
-          current
-            .filter((entry) => entry.gameStart === gameStart)
-            .map(({ club, teamScore }) => ({ club, teamScore })),
-        ),
+        actualWinner: actualWinners[0] ?? null,
+        actualWinners,
       };
     });
     const firstEvent = events[0];
@@ -343,6 +351,7 @@ export const get_winner_predictions = async (
       candidates: firstEvent?.candidates ?? [],
       pick: firstEvent?.pick ?? null,
       actualWinner: firstEvent?.actualWinner ?? null,
+      actualWinners: firstEvent?.actualWinners ?? [],
       winnerScope: scope,
       events,
     };
@@ -351,6 +360,7 @@ export const get_winner_predictions = async (
     candidates: [],
     pick: null,
     actualWinner: null,
+    actualWinners: [],
     winnerScope: scope,
     events: [],
   };

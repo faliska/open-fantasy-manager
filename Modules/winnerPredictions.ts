@@ -14,35 +14,30 @@ export interface ParticipantScore {
 }
 
 /**
- * Resolves the actual winner from a set of participants and their scores for
- * a scoring window (a single event for the "event" scope, or the cumulative
- * totals for the "overall" scope). The winner is the participant with the
- * highest score; ties are broken deterministically by the participant key so
- * the result is stable across recalculations. Participants with a null score
- * are ignored, and `null` is returned when nobody has a score yet (so an
- * unfinished/unscored event awards nobody).
+ * Resolves all actual winners from a set of participants and their scores for
+ * a scoring window (a single event for the "event" scope, or cumulative
+ * totals for the "overall" scope). Participants tied at the highest score
+ * are all winners. Participants with a null score are ignored, and an empty
+ * array is returned when nobody has a score yet.
  *
  * @param {ParticipantScore[]} participants - The participants and their scores.
- * @return {string | null} The winning participant's key, or null if undecided.
+ * @return {string[]} The winning participant keys, sorted deterministically.
  */
-export function resolveWinner(participants: ParticipantScore[]): string | null {
-  let winner: string | null = null;
+export function resolveWinner(participants: ParticipantScore[]): string[] {
+  let winners: string[] = [];
   let best = -Infinity;
   for (const participant of participants) {
     if (participant.teamScore === null || participant.teamScore === undefined) {
       continue;
     }
-    if (
-      participant.teamScore > best ||
-      (participant.teamScore === best &&
-        winner !== null &&
-        participant.club < winner)
-    ) {
+    if (participant.teamScore > best) {
       best = participant.teamScore;
-      winner = participant.club;
+      winners = [participant.club];
+    } else if (participant.teamScore === best) {
+      winners.push(participant.club);
     }
   }
-  return winner;
+  return winners.sort();
 }
 
 /**
@@ -72,15 +67,15 @@ export function aggregateScores(
  * setting when the user's pick matches the actual winner, otherwise 0.
  *
  * @param {string | null | undefined} pick - The participant the user picked.
- * @param {string | null} actualWinner - The participant that actually won.
+ * @param {string[]} actualWinners - Participants tied for the highest score.
  * @param {{ predictWinner: number }} settings - The league scoring settings.
  * @return {number} The points earned.
  */
 export function winnerPredictionPoints(
   pick: string | null | undefined,
-  actualWinner: string | null,
+  actualWinners: string[],
   settings: { predictWinner: number },
 ): number {
-  if (!pick || !actualWinner) return 0;
-  return pick === actualWinner ? settings.predictWinner : 0;
+  if (!pick) return 0;
+  return actualWinners.includes(pick) ? settings.predictWinner : 0;
 }
