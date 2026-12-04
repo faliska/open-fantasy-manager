@@ -17,8 +17,9 @@ import {
 import { useRouter } from "next/router";
 import { useSession } from "next-auth/react";
 import { checkUpdate } from "#/scripts/checkUpdate";
-import { Game, predictions } from "#/components/Prediction";
-import WinnerPrediction from "#/components/WinnerPrediction";
+import type { predictions } from "#/components/Prediction";
+import PredictionOutcomes from "#/components/PredictionOutcomes";
+import type { PredictionOutcome } from "#/components/PredictionOutcomes";
 import { get_predictions, get_winner_predictions } from "#Modules/predictions";
 import type { WinnerPredictionView } from "#Modules/predictions";
 import { parsePredictionType } from "#Modules/predictionTypes";
@@ -45,13 +46,32 @@ export default function HistoricalView({
   const { leagueName, leagueID, archived, predictionsEnabled } = leagueSettings;
   const session = useSession();
   const current_userid = session.data?.user?.id;
-  const isWinner =
-    parsePredictionType(leagueSettings.predictionType) === "winner";
-  const winnerEvents =
-    winnerPredictions?.events.filter(
-      (event) =>
-        currentMatchday > 0 || event.future === (currentMatchday === -1),
-    ) ?? [];
+  const predictionType = parsePredictionType(leagueSettings.predictionType);
+  let outcome: PredictionOutcome;
+  switch (predictionType) {
+    case "score":
+      outcome = {
+        type: "score",
+        games: predictions,
+        points: {
+          predictWinner: leagueSettings.predictWinner,
+          predictDifference: leagueSettings.predictDifference,
+          predictExact: leagueSettings.predictExact,
+        },
+      };
+      break;
+    case "winner":
+      outcome = {
+        type: "winner",
+        view: winnerPredictions,
+        deadline: leagueSettings.winnerDeadline,
+        seasonID: leagueSettings.seasonID,
+      };
+      break;
+    case "ranking":
+      outcome = { type: "ranking" };
+      break;
+  }
   if (!predictionsEnabled) {
     return (
       <>
@@ -97,66 +117,16 @@ export default function HistoricalView({
       <Menu league={leagueID} />
       <h1>{title_text}</h1>
       <Grid container spacing={2}>
-        {isWinner && winnerPredictions?.winnerScope === "overall" ? (
-          <Grid size={{ xl: 3, lg: 4, xs: 12 }}>
-            {!leagueSettings.seasonID ? (
-              <Alert severity="warning">
-                {t("This league's plugin has not declared a season ID")}
-              </Alert>
-            ) : (
-              <WinnerPrediction
-                league={leagueID}
-                candidates={winnerPredictions.candidates}
-                pick={winnerPredictions.pick}
-                actualWinners={winnerPredictions.actualWinners}
-                gameStart={winnerPredictions.seasonStart}
-                deadline={leagueSettings.winnerDeadline}
-                readOnly={user !== current_userid || !!archived}
-                overall
-              />
-            )}
-          </Grid>
-        ) : isWinner ? (
-          winnerEvents.length === 0 ? (
-            <Grid size={{ xs: 12 }}>
-              <Alert severity="info">{t("No events available")}</Alert>
-            </Grid>
-          ) : (
-            winnerEvents.map((event) => (
-              <Grid size={{ xl: 3, lg: 4, xs: 12 }} key={event.gameStart}>
-                <WinnerPrediction
-                  league={leagueID}
-                  candidates={event.candidates}
-                  pick={event.pick}
-                  actualWinners={event.actualWinners}
-                  gameStart={event.gameStart}
-                  deadline={leagueSettings.winnerDeadline}
-                  readOnly={
-                    user !== current_userid || !!archived || currentMatchday > 0
-                  }
-                />
-              </Grid>
-            ))
-          )
-        ) : (
-          predictions.map((e) => (
-            <Grid
-              size={{ xl: 3, lg: 4, xs: 6 }}
-              key={`${user}-${e.home_team}-${e.gameStart}`}
-            >
-              <Game
-                league={leagueID}
-                predictWinner={leagueSettings.predictWinner}
-                predictDifference={leagueSettings.predictDifference}
-                predictExact={leagueSettings.predictExact}
-                readOnly={user !== current_userid || !!archived}
-                {...e}
-              />
-            </Grid>
-          ))
-        )}
+        <PredictionOutcomes
+          league={leagueID}
+          user={user}
+          readOnly={user !== current_userid || !!archived}
+          currentMatchday={currentMatchday}
+          outcome={outcome}
+        />
       </Grid>
-      {(!isWinner || winnerPredictions?.winnerScope !== "overall") && (
+      {(outcome.type !== "winner" ||
+        outcome.view?.winnerScope !== "overall") && (
         <>
           <FormLabel id="matchdayLabel">{t("Select matchday")}</FormLabel>
           <Pagination

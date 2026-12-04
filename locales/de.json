@@ -5,6 +5,7 @@
   "Always editable": "Immer bearbeitbar",
   "Invalid winner prediction deadline": "Ungültige Frist für die Siegerprognose",
   "Winner prediction is locked": "Die Siegerprognose ist gesperrt",
+  "This league's prediction type does not support this yet. ": "Dieser Prognosetyp wird noch nicht unterstützt. ",
   "This league's plugin has not declared a season ID": "Das Plugin dieser Liga hat keine Saison-ID angegeben",
   "Event starts: {date}": "Event beginnt: {date}",
   "Season starts: {date}": "Saison beginnt: {date}",

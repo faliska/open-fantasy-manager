@@ -20,6 +20,8 @@ import { NextApiRequest, NextApiResponse } from "next";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import WinnerPrediction from "../components/WinnerPrediction";
+import PredictionOutcomes from "../components/PredictionOutcomes";
+import type { PredictionOutcome } from "../components/PredictionOutcomes";
 import { TranslateContext } from "../Modules/context";
 
 jest.mock("next-auth", () => ({ getServerSession: jest.fn() }));
@@ -42,6 +44,150 @@ const winnerUser: Selectable<LeagueUsers> = {
   admin: 0,
   tutorial: 0,
 };
+
+describe("prediction outcome rendering", () => {
+  function render(
+    outcome: PredictionOutcome,
+    currentMatchday = 0,
+    readOnly = false,
+  ) {
+    return renderToStaticMarkup(
+      React.createElement(
+        TranslateContext.Provider,
+        { value: (text: string) => text },
+        React.createElement(PredictionOutcomes, {
+          league: 1,
+          user: 1,
+          readOnly,
+          currentMatchday,
+          outcome,
+        }),
+      ),
+    );
+  }
+
+  it("renders score inputs without a winner selector", () => {
+    const markup = render({
+      type: "score",
+      games: [
+        {
+          home_team: "A",
+          home_team_name: null,
+          away_team: "B",
+          away_team_name: null,
+          home_score: null,
+          away_score: null,
+          home_prediction: null,
+          away_prediction: null,
+          gameStart: 4102444800,
+          gameEnd: 4102448400,
+        },
+      ],
+      points: { predictWinner: 1, predictDifference: 2, predictExact: 3 },
+    });
+    expect(markup).toContain("Home Prediction");
+    expect(markup).toContain("Away Prediction");
+    expect(markup).not.toContain("Winner pick");
+  });
+  it("keeps score predictions read-only for other users", () => {
+    const markup = render(
+      {
+        type: "score",
+        games: [
+          {
+            home_team: "A",
+            home_team_name: null,
+            away_team: "B",
+            away_team_name: null,
+            home_score: null,
+            away_score: null,
+            home_prediction: 1,
+            away_prediction: 2,
+            gameStart: 4102444800,
+            gameEnd: 4102448400,
+          },
+        ],
+        points: { predictWinner: 1, predictDifference: 2, predictExact: 3 },
+      },
+      0,
+      true,
+    );
+    expect(markup).toContain("1 - 2");
+    expect(markup).not.toContain("Home Prediction");
+    expect(markup).not.toContain("Away Prediction");
+  });
+
+  it("renders winner events for the selected page and keeps history read-only", () => {
+    const outcome: PredictionOutcome = {
+      type: "winner",
+      seasonID: "2026",
+      deadline: "unlimited",
+      view: {
+        winnerScope: "event",
+        seasonStart: null,
+        candidates: [],
+        pick: null,
+        actualWinner: null,
+        actualWinners: [],
+        events: [
+          {
+            gameStart: 100,
+            future: false,
+            candidates: [{ club: "A", name: "Alpha", teamScore: null }],
+            pick: "A",
+            actualWinner: null,
+            actualWinners: [],
+          },
+          {
+            gameStart: 200,
+            future: true,
+            candidates: [{ club: "B", name: "Beta", teamScore: null }],
+            pick: "B",
+            actualWinner: null,
+            actualWinners: [],
+          },
+        ],
+      },
+    };
+    const current = render(outcome);
+    expect(current).toContain("Alpha");
+    expect(current).not.toContain("Beta");
+    expect(current).toContain('role="combobox"');
+    const future = render(outcome, -1);
+    expect(future).toContain("Beta");
+    expect(future).not.toContain("Alpha");
+    const history = render(outcome, 1);
+    expect(history).not.toContain('role="combobox"');
+  });
+
+  it("does not render a score or winner input for ranking", () => {
+    const markup = render({ type: "ranking" });
+    expect(markup).toContain("does not support this yet");
+    expect(markup).not.toContain("Home Prediction");
+    expect(markup).not.toContain("Winner pick");
+  });
+  it("renders the overall winner pick and reports a missing season", () => {
+    const outcome: PredictionOutcome = {
+      type: "winner",
+      seasonID: "2026",
+      deadline: "unlimited",
+      view: {
+        winnerScope: "overall",
+        seasonStart: 100,
+        candidates: [{ club: "A", name: "Alpha", teamScore: null }],
+        pick: "A",
+        actualWinner: null,
+        actualWinners: [],
+        events: [],
+      },
+    };
+    expect(render(outcome)).toContain("Alpha");
+    expect(render(outcome)).toContain('role="combobox"');
+    expect(render({ ...outcome, seasonID: null })).toContain(
+      "has not declared a season ID",
+    );
+  });
+});
 
 describe("winnerPredictions pure helpers", () => {
   it("resolveWinner picks the highest score and ignores nulls", () => {

@@ -289,8 +289,8 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
            is to lock at the start and the API enforces the setting.
      - [ ] **`ranking` outcome type end-to-end** (order-of-finish), same
            surface area as `winner` above.
-     - [ ] Further generalize the predictions **UI** to support additional
-           outcome types such as ranking; score and winner have separate inputs.
+     - [x] Generalize prediction rendering through a typed outcome dispatcher
+           with separate score and winner inputs. Ranking remains unimplemented.
      - [ ] Per-league scoring-weight settings currently assume the three
            football outcomes (`predictExact`/`predictDifference`/`predictWinner`);
            `winner` reuses `predictWinner`, but add weight config appropriate to
