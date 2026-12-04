@@ -168,6 +168,7 @@ export interface LeagueSettings {
   startMoney: Generated<number>;
   top11: Generated<number>;
   transfers: Generated<number>;
+  winnerDeadline: Generated<string>;
   winnerScope: Generated<string>;
 }
 

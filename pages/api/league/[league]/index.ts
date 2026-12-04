@@ -1,9 +1,9 @@
 import db from "../../../../Modules/database";
-import { authOptions } from "#/pages/api/auth/[...nextauth]";
+import { authOptions } from "../../auth/[...nextauth]";
 import { getServerSession } from "next-auth";
 import { NextApiRequest, NextApiResponse } from "next";
-import { leaveLeague } from "#/Modules/delete";
-import { archive_league } from "#/Modules/archive";
+import { leaveLeague } from "../../../../Modules/delete";
+import { archive_league } from "../../../../Modules/archive";
 
 export default async function handler(
   req: NextApiRequest,
@@ -51,6 +51,15 @@ export default async function handler(
             );
           }
           if (req.body.settings !== undefined) {
+            const winnerDeadline = req.body.settings.winnerDeadline;
+            if (
+              winnerDeadline !== undefined &&
+              winnerDeadline !== "start" &&
+              winnerDeadline !== "unlimited"
+            ) {
+              res.status(400).end("Invalid winner prediction deadline");
+              break;
+            }
             const settings = {
               leagueName: req.body.settings.leagueName,
               startMoney: parseInt(req.body.settings.startMoney),
@@ -65,6 +74,7 @@ export default async function handler(
               predictWinner: parseInt(req.body.settings.predictWinner),
               predictDifference: parseInt(req.body.settings.predictDifference),
               predictExact: parseInt(req.body.settings.predictExact),
+              ...(winnerDeadline !== undefined ? { winnerDeadline } : {}),
             };
             if (settings.startMoney < 10000) {
               res.status(400).end("Starting money too low");

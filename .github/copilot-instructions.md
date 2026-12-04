@@ -283,12 +283,14 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
      - [x] **Winner ties**: any participant tied for the highest score is
            accepted as a correct pick; the read API exposes all tied leaders
            in `actualWinners` while retaining `actualWinner` for compatibility.
-     - [ ] **`winner` UI**: a winner-pick input in `components/Prediction.tsx`
-           / the predictions page (currently backend + API only; no dedicated UI).
+     - [x] **`winner` UI**: winner picks for events and overall seasons are
+           available on the predictions page. League admins choose whether
+           picks lock at the event/season start or remain editable; the default
+           is to lock at the start and the API enforces the setting.
      - [ ] **`ranking` outcome type end-to-end** (order-of-finish), same
            surface area as `winner` above.
-     - [ ] Generalize the predictions **UI** away from two number fields
-           (home/away) to a pluggable input per outcome type.
+     - [ ] Further generalize the predictions **UI** to support additional
+           outcome types such as ranking; score and winner have separate inputs.
      - [ ] Per-league scoring-weight settings currently assume the three
            football outcomes (`predictExact`/`predictDifference`/`predictWinner`);
            `winner` reuses `predictWinner`, but add weight config appropriate to
@@ -322,9 +324,9 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
            `store/default_store.json` (currently omitted because that file
            references remote `Lukasdotcom/main` URLs that don't host it yet, so
            adding it would 404 at startup).
-     - [ ] Eurovision's `predictionType: "winner"` is declared **and its
-           scoring is now implemented** (Phase 5 `winner` work landed); a
-           winner-pick **UI** is the only remaining gap for a fully playable loop.
+     - [x] Eurovision's `predictionType: "winner"` is supported by scoring
+           and the winner-pick UI. Publishing and custom-formation editing
+           remain open.
 7. Update `leagues.md`, the plugin template docs, and add/adjust Jest
    tests (`scripts/calcPoints.spec.ts` and friends) for every phase.
    - **Status: PARTIAL** — Jest coverage exists for the generalized modules

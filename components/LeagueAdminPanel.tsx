@@ -6,6 +6,7 @@ import {
   Checkbox,
   FormControlLabel,
   InputAdornment,
+  MenuItem,
   TextField,
 } from "@mui/material";
 import { ReactNode, SyntheticEvent, useContext, useState } from "react";
@@ -86,6 +87,9 @@ function AdminPanelAdmin({
     leagueSettings.predictDifference,
   );
   const [predictExact, setPredictExact] = useState(leagueSettings.predictExact);
+  const [winnerDeadline, setWinnerDeadline] = useState(
+    leagueSettings.winnerDeadline,
+  );
   const Router = useRouter();
   return (
     <>
@@ -216,6 +220,25 @@ function AdminPanelAdmin({
       <br />
       {!!predictionsEnabled && (
         <>
+          {leagueSettings.predictionType === "winner" && (
+            <>
+              <TextField
+                select
+                id="winnerDeadline"
+                label={t("Winner prediction deadline")}
+                size="small"
+                value={winnerDeadline}
+                onChange={(event) => setWinnerDeadline(event.target.value)}
+                helperText={t(
+                  "For overall picks, the start is the first event of the season.",
+                )}
+              >
+                <MenuItem value="start">{t("Lock at start")}</MenuItem>
+                <MenuItem value="unlimited">{t("Always editable")}</MenuItem>
+              </TextField>
+              <br />
+            </>
+          )}
           <TextField
             id="predictWinner"
             variant="outlined"
@@ -387,6 +410,7 @@ function AdminPanelAdmin({
                 predictWinner,
                 predictDifference,
                 predictExact,
+                winnerDeadline,
                 archive,
               },
             }),
@@ -486,6 +510,17 @@ function AdminPanelView({ leagueSettings }: AdminPanelProps) {
       </h2>
       {leagueSettings.predictionsEnabled && (
         <>
+          {leagueSettings.predictionType === "winner" && (
+            <p>
+              {t("{label}: {value}", {
+                label: t("Winner prediction deadline"),
+                value:
+                  leagueSettings.winnerDeadline === "unlimited"
+                    ? t("Always editable")
+                    : t("Lock at start"),
+              })}
+            </p>
+          )}
           <p>
             {t("{label}: {value}", {
               label: t("Points for Predicting Winner"),

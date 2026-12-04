@@ -7,6 +7,7 @@ import {
   parseWinnerScope,
 } from "#Modules/predictionTypes";
 import { aggregateScores, resolveWinner } from "#Modules/winnerPredictions";
+import { getSeasonStart } from "#Modules/winnerDeadline";
 
 /**
  * The `data`-table key under which a user's single "overall" winner pick is
@@ -170,6 +171,7 @@ export interface WinnerPredictionView {
   actualWinners: string[]; // All participants tied for the highest score
   winnerScope: "event" | "overall";
   events: WinnerEventPredictionView[];
+  seasonStart: number | null;
 }
 
 export interface WinnerEventPredictionView {
@@ -178,6 +180,7 @@ export interface WinnerEventPredictionView {
   pick: string | null;
   actualWinner: string | null;
   actualWinners: string[];
+  future: boolean;
 }
 
 /**
@@ -193,6 +196,7 @@ export interface WinnerEventPredictionView {
 export const get_winner_predictions = async (
   user: number,
   league: number,
+  matchday?: number,
 ): Promise<WinnerPredictionView> => {
   const leagueSettings = await db
     .selectFrom("leagueSettings")
@@ -211,6 +215,7 @@ export const get_winner_predictions = async (
       actualWinners: [],
       winnerScope: scope,
       events: [],
+      seasonStart: null,
     };
   }
   if (scope === "overall") {
@@ -222,6 +227,7 @@ export const get_winner_predictions = async (
         actualWinners: [],
         winnerScope: scope,
         events: [],
+        seasonStart: null,
       };
     }
     const [current, future, historical, stored] = await Promise.all([
@@ -279,9 +285,64 @@ export const get_winner_predictions = async (
       actualWinners,
       winnerScope: scope,
       events: [],
+      seasonStart: await getSeasonStart(
+        leagueSettings.league,
+        leagueSettings.seasonID,
+      ),
     };
   }
   if (scope === "event") {
+    if (matchday && matchday > 0) {
+      const points = await db
+        .selectFrom("points")
+        .select("time")
+        .where("leagueID", "=", league)
+        .where("user", "=", user)
+        .where("matchday", "=", matchday)
+        .executeTakeFirst();
+      const historical =
+        points?.time !== null && points?.time !== undefined
+          ? await db
+              .selectFrom("historicalClubs")
+              .select(["club", "fullName as name", "teamScore", "gameStart"])
+              .where("league", "=", leagueSettings.league)
+              .where("time", "=", points.time)
+              .execute()
+          : [];
+      const picks = await db
+        .selectFrom("historicalPredictions")
+        .select(["club", "gameStart"])
+        .where("leagueID", "=", league)
+        .where("user", "=", user)
+        .where("matchday", "=", matchday)
+        .execute();
+      const starts = Array.from(
+        new Set(historical.map((row) => row.gameStart)),
+      ).sort((a, b) => a - b);
+      const events = starts.map((gameStart) => {
+        const candidates = historical.filter(
+          (row) => row.gameStart === gameStart,
+        );
+        const actualWinners = resolveWinner(candidates);
+        return {
+          gameStart,
+          candidates,
+          pick: picks.find((row) => row.gameStart === gameStart)?.club ?? null,
+          actualWinners,
+          actualWinner: actualWinners[0] ?? null,
+          future: false,
+        };
+      });
+      return {
+        candidates: events[0]?.candidates ?? [],
+        pick: events[0]?.pick ?? null,
+        actualWinner: events[0]?.actualWinner ?? null,
+        actualWinners: events[0]?.actualWinners ?? [],
+        winnerScope: scope,
+        events,
+        seasonStart: null,
+      };
+    }
     const currentQuery = db
       .selectFrom("clubs")
       .select(["club", "fullName as name", "teamScore", "gameStart"])
@@ -344,6 +405,7 @@ export const get_winner_predictions = async (
         pick,
         actualWinner: actualWinners[0] ?? null,
         actualWinners,
+        future: !current.some((entry) => entry.gameStart === gameStart),
       };
     });
     const firstEvent = events[0];
@@ -354,6 +416,7 @@ export const get_winner_predictions = async (
       actualWinners: firstEvent?.actualWinners ?? [],
       winnerScope: scope,
       events,
+      seasonStart: null,
     };
   }
   return {
@@ -363,5 +426,6 @@ export const get_winner_predictions = async (
     actualWinners: [],
     winnerScope: scope,
     events: [],
+    seasonStart: null,
   };
 };

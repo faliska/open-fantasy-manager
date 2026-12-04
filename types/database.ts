@@ -77,6 +77,7 @@ export interface leagueSettings {
   // ("event") or a single overall/season winner ("overall"). Defaults to
   // "event"; ignored by "score" leagues. See Modules/predictionTypes.ts.
   winnerScope: string;
+  winnerDeadline: string;
 }
 export interface leagueUsers {
   leagueID: number;

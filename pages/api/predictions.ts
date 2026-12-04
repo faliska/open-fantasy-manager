@@ -1,13 +1,14 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth";
-import { authOptions } from "#/pages/api/auth/[...nextauth]";
-import db from "#/Modules/database";
+import { authOptions } from "./auth/[...nextauth]";
+import db from "../../Modules/database";
 import {
   isImplementedPredictionType,
   parsePredictionType,
   parseWinnerScope,
-} from "#/Modules/predictionTypes";
-import { winnerPickKey } from "#/Modules/predictions";
+} from "../../Modules/predictionTypes";
+import { winnerPickKey } from "../../Modules/predictions";
+import { getSeasonStart, winnerPickIsOpen } from "../../Modules/winnerDeadline";
 
 export default async function handler(
   req: NextApiRequest,
@@ -65,6 +66,10 @@ export default async function handler(
   }
   const leagueType = leagueSettings.league;
   if (predictionType === "winner") {
+    if (leagueSettings.archived) {
+      res.status(403).end("This league is archived");
+      return;
+    }
     await saveWinnerPick(
       res,
       id,
@@ -74,6 +79,7 @@ export default async function handler(
       body.gameStart,
       parseWinnerScope(leagueSettings.winnerScope),
       leagueSettings.seasonID,
+      leagueSettings.winnerDeadline,
     );
     return;
   }
@@ -164,18 +170,30 @@ async function saveWinnerPick(
   gameStart: number | undefined,
   scope: "event" | "overall",
   seasonID: string | null,
+  deadline: string,
 ) {
-  if (!pick) {
+  if (typeof pick !== "string" || !pick) {
     res.status(400).end("Missing winner pick");
     return;
   }
-  if (scope === "event" && gameStart === undefined) {
+  if (
+    scope === "event" &&
+    (typeof gameStart !== "number" || !Number.isFinite(gameStart))
+  ) {
     res.status(400).end("Missing event start");
     return;
   }
   const overallSeasonID = seasonID ?? "";
   if (scope === "overall" && !overallSeasonID) {
     res.status(400).end("This league's plugin has not declared a season ID");
+    return;
+  }
+  const start =
+    scope === "overall"
+      ? await getSeasonStart(leagueType, overallSeasonID)
+      : (gameStart ?? null);
+  if (!winnerPickIsOpen(deadline, start, Date.now() / 1000)) {
+    res.status(403).end("Winner prediction is locked");
     return;
   }
   const eventStart = gameStart ?? 0;
@@ -254,33 +272,27 @@ async function saveWinnerPick(
     return;
   }
 
-  // Per-event scope: keep exactly one pick for the relevant event.
-  if (isFutureParticipant) {
-    await db
+  if (!isFutureParticipant && !isCurrentEventParticipant) {
+    res.status(400).end("Invalid participant");
+    return;
+  }
+  // A participant can move from future to current while another candidate
+  // for the same event remains future, so replace picks in both tables.
+  await db.transaction().execute(async (trx) => {
+    await trx
       .deleteFrom("futurePredictions")
       .where("user", "=", userId)
       .where("leagueID", "=", league)
       .where("gameStart", "=", eventStart)
       .execute();
-    await db
-      .insertInto("futurePredictions")
-      .values({
-        leagueID: league,
-        user: userId,
-        club: pick,
-        league: leagueType,
-        gameStart: eventStart,
-      })
-      .execute();
-  } else if (isCurrentEventParticipant) {
-    await db
+    await trx
       .deleteFrom("predictions")
       .where("user", "=", userId)
       .where("leagueID", "=", league)
       .where("gameStart", "=", eventStart)
       .execute();
-    await db
-      .insertInto("predictions")
+    await trx
+      .insertInto(isFutureParticipant ? "futurePredictions" : "predictions")
       .values({
         leagueID: league,
         user: userId,
@@ -289,10 +301,7 @@ async function saveWinnerPick(
         gameStart: eventStart,
       })
       .execute();
-  } else {
-    res.status(400).end("Invalid participant");
-    return;
-  }
+  });
   console.log(`User ${userId} picked event winner ${pick} in league ${league}`);
   res.status(200).end("Saved");
 }

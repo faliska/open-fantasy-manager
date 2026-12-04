@@ -12,6 +12,20 @@ import { get_winner_predictions, winnerPickKey } from "../Modules/predictions";
 import { describe } from "@jest/globals";
 import { Selectable } from "kysely";
 import { LeagueUsers, Points } from "../types/db";
+import { getSeasonStart, winnerPickIsOpen } from "../Modules/winnerDeadline";
+import predictionHandler from "../pages/api/predictions";
+import leagueHandler from "../pages/api/league/[league]/index";
+import { getServerSession } from "next-auth";
+import { NextApiRequest, NextApiResponse } from "next";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import WinnerPrediction from "../components/WinnerPrediction";
+import { TranslateContext } from "../Modules/context";
+
+jest.mock("next-auth", () => ({ getServerSession: jest.fn() }));
+jest.mock("../pages/api/auth/[...nextauth]", () => ({ authOptions: {} }));
+jest.mock("../Modules/delete", () => ({ leaveLeague: jest.fn() }));
+jest.mock("../Modules/archive", () => ({ archive_league: jest.fn() }));
 
 // Phase 6 of the "generalize the engine beyond football" effort: scoring for
 // the "winner" prediction type (single winner pick), for both the per-event
@@ -557,6 +571,24 @@ describe("calcHistoricalPredictionPoints winner (event scope)", () => {
       .execute();
     expect(await calcHistoricalPredictionPoints(matchday)).toBe(4);
   });
+  it("reads archived event candidates, pick, and tied winners", async () => {
+    await db.deleteFrom("points").where("leagueID", "=", 1).execute();
+    await db.insertInto("points").values(matchday).execute();
+    await db
+      .updateTable("historicalClubs")
+      .set({ teamScore: 50 })
+      .where("league", "=", "win")
+      .where("club", "=", "B")
+      .execute();
+    await db
+      .insertInto("historicalPredictions")
+      .values({ leagueID: 1, user: 1, matchday: 1, club: "B", league: "win" })
+      .execute();
+    const view = await get_winner_predictions(1, 1, 1);
+    expect(view.events).toHaveLength(1);
+    expect(view.events[0].pick).toBe("B");
+    expect(view.events[0].actualWinners).toEqual(["A", "B"]);
+  });
   it("awards 0 for a wrong archived pick", async () => {
     await db
       .insertInto("historicalPredictions")
@@ -597,5 +629,288 @@ describe("calcHistoricalPredictionPoints winner (event scope)", () => {
       ])
       .execute();
     expect(await calcHistoricalPredictionPoints(matchday)).toBe(8);
+  });
+});
+describe("winner prediction deadline", () => {
+  const leagueID = 901;
+  const league = "deadline-test";
+  const now = 1800000000;
+
+  async function submit(club: string, gameStart?: number) {
+    const req = {
+      method: "POST",
+      body: { league: leagueID, club, gameStart },
+    } as NextApiRequest;
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn().mockReturnThis(),
+    };
+    await predictionHandler(req, response as unknown as NextApiResponse);
+    return response;
+  }
+
+  beforeEach(async () => {
+    jest.spyOn(Date, "now").mockReturnValue(now * 1000);
+    jest.mocked(getServerSession).mockResolvedValue({
+      user: { id: 901 },
+    } as never);
+    await db
+      .deleteFrom("predictions")
+      .where("leagueID", "=", leagueID)
+      .execute();
+    await db
+      .deleteFrom("futurePredictions")
+      .where("leagueID", "=", leagueID)
+      .execute();
+    await db
+      .deleteFrom("leagueUsers")
+      .where("leagueID", "=", leagueID)
+      .execute();
+    await db
+      .deleteFrom("leagueSettings")
+      .where("leagueID", "=", leagueID)
+      .execute();
+    await db.deleteFrom("clubs").where("league", "=", league).execute();
+    await db.deleteFrom("futureClubs").where("league", "=", league).execute();
+    await db
+      .deleteFrom("historicalClubs")
+      .where("league", "=", league)
+      .execute();
+    await db
+      .deleteFrom("data")
+      .where("value1", "=", winnerPickKey(leagueID, 901, "2026"))
+      .execute();
+    await db
+      .insertInto("leagueSettings")
+      .values({
+        leagueID,
+        leagueName: "Deadline",
+        league,
+        predictionType: "winner",
+        winnerScope: "event",
+        seasonID: "2026",
+        predictionsEnabled: 1,
+      })
+      .execute();
+    await db
+      .insertInto("leagueUsers")
+      .values({
+        leagueID,
+        user: 901,
+        money: 0,
+      })
+      .execute();
+    await db
+      .insertInto("clubs")
+      .values([
+        {
+          club: "A",
+          league,
+          seasonID: "2026",
+          gameStart: now - 1,
+          gameEnd: now + 100,
+        },
+        {
+          club: "B",
+          league,
+          seasonID: "2026",
+          gameStart: now + 100,
+          gameEnd: now + 200,
+        },
+      ])
+      .execute();
+    await db
+      .insertInto("futureClubs")
+      .values({
+        club: "C",
+        league,
+        seasonID: "2026",
+        gameStart: now + 300,
+      })
+      .execute();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("locks at the start and fails closed if no start is known", () => {
+    expect(winnerPickIsOpen("start", now, now)).toBe(false);
+    expect(winnerPickIsOpen("start", null, now)).toBe(false);
+    expect(winnerPickIsOpen("unlimited", null, now)).toBe(true);
+  });
+  it("enforces event deadlines for current and future picks", async () => {
+    expect((await submit("A", now - 1)).status).toHaveBeenCalledWith(403);
+    expect((await submit("B", now + 100)).status).toHaveBeenCalledWith(200);
+    expect((await submit("C", now + 300)).status).toHaveBeenCalledWith(200);
+    expect((await submit("C", now - 1)).status).toHaveBeenCalledWith(403);
+    await db
+      .updateTable("leagueSettings")
+      .set({ winnerDeadline: "unlimited" })
+      .where("leagueID", "=", leagueID)
+      .execute();
+    expect((await submit("A", now - 1)).status).toHaveBeenCalledWith(200);
+  });
+  it("replaces a current pick with a future participant for the same event", async () => {
+    await db
+      .insertInto("futureClubs")
+      .values({
+        club: "D",
+        league,
+        seasonID: "2026",
+        gameStart: now + 100,
+      })
+      .execute();
+    expect((await submit("B", now + 100)).status).toHaveBeenCalledWith(200);
+    expect((await submit("D", now + 100)).status).toHaveBeenCalledWith(200);
+    const view = await get_winner_predictions(901, leagueID);
+    expect(
+      view.events.find((event) => event.gameStart === now + 100)?.pick,
+    ).toBe("D");
+    expect(
+      await db
+        .selectFrom("predictions")
+        .selectAll()
+        .where("leagueID", "=", leagueID)
+        .execute(),
+    ).toHaveLength(0);
+  });
+  it("only lets an admin set a valid deadline and preserves it when omitted", async () => {
+    const settings = {
+      leagueName: "Deadline",
+      startMoney: 1000000,
+      transfers: 1,
+      duplicatePlayers: 1,
+      starredPercentage: 100,
+      predictWinner: 1,
+      predictDifference: 1,
+      predictExact: 1,
+      winnerDeadline: "unlimited",
+    };
+    async function saveSettings(payload: object) {
+      const req = {
+        method: "POST",
+        query: { league: String(leagueID) },
+        body: { settings: payload },
+      } as unknown as NextApiRequest;
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        end: jest.fn().mockReturnThis(),
+      };
+      await leagueHandler(req, res as unknown as NextApiResponse);
+      return res;
+    }
+    expect((await saveSettings(settings)).status).toHaveBeenCalledWith(401);
+    await db
+      .updateTable("leagueUsers")
+      .set({ admin: 1 })
+      .where("leagueID", "=", leagueID)
+      .where("user", "=", 901)
+      .execute();
+    expect(
+      (await saveSettings({ ...settings, winnerDeadline: "bad" })).status,
+    ).toHaveBeenCalledWith(400);
+    expect((await saveSettings(settings)).status).toHaveBeenCalledWith(200);
+    expect(
+      (await saveSettings({ ...settings, winnerDeadline: undefined })).status,
+    ).toHaveBeenCalledWith(200);
+    const saved = await db
+      .selectFrom("leagueSettings")
+      .select("winnerDeadline")
+      .where("leagueID", "=", leagueID)
+      .executeTakeFirst();
+    expect(saved?.winnerDeadline).toBe("unlimited");
+  });
+  it("uses the first event of the current season for overall picks", async () => {
+    await db
+      .updateTable("leagueSettings")
+      .set({ winnerScope: "overall" })
+      .where("leagueID", "=", leagueID)
+      .execute();
+    await db
+      .insertInto("historicalClubs")
+      .values([
+        { club: "A", league, seasonID: "2025", gameStart: 1, time: 1 },
+        { club: "A", league, seasonID: "2026", gameStart: now - 500, time: 2 },
+      ])
+      .execute();
+    expect(await getSeasonStart(league, "2026")).toBe(now - 500);
+    expect((await submit("B")).status).toHaveBeenCalledWith(403);
+    await db
+      .updateTable("leagueSettings")
+      .set({ winnerDeadline: "unlimited" })
+      .where("leagueID", "=", leagueID)
+      .execute();
+    expect((await submit("B")).status).toHaveBeenCalledWith(200);
+    expect(
+      (
+        await db
+          .selectFrom("data")
+          .select("value2")
+          .where("value1", "=", winnerPickKey(leagueID, 901, "2026"))
+          .executeTakeFirst()
+      )?.value2,
+    ).toBe("B");
+    await db
+      .updateTable("leagueSettings")
+      .set({ archived: 1 })
+      .where("leagueID", "=", leagueID)
+      .execute();
+    expect((await submit("B")).status).toHaveBeenCalledWith(403);
+  });
+  it("allows a valid overall pick before the season starts and rejects outsiders", async () => {
+    await db
+      .updateTable("leagueSettings")
+      .set({ winnerScope: "overall" })
+      .where("leagueID", "=", leagueID)
+      .execute();
+    jest.spyOn(Date, "now").mockReturnValue((now - 1000) * 1000);
+    expect((await submit("B")).status).toHaveBeenCalledWith(200);
+    expect((await submit("unknown")).status).toHaveBeenCalledWith(400);
+    await db
+      .deleteFrom("leagueUsers")
+      .where("leagueID", "=", leagueID)
+      .execute();
+    expect((await submit("B")).status).toHaveBeenCalledWith(403);
+  });
+  it("renders a read-only pick and all tied leaders", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(
+        TranslateContext.Provider,
+        { value: (text: string) => text },
+        React.createElement(WinnerPrediction, {
+          league: leagueID,
+          candidates: [
+            { club: "A", name: "Alpha", teamScore: 10 },
+            { club: "B", name: "Beta", teamScore: 10 },
+          ],
+          pick: "B",
+          actualWinners: ["A", "B"],
+          gameStart: now,
+          deadline: "start",
+          readOnly: true,
+        }),
+      ),
+    );
+    expect(markup).toContain("Beta");
+    expect(markup).toContain("Alpha, Beta");
+    expect(markup).not.toContain('role="combobox"');
+  });
+  it("renders a selector for an upcoming event", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(
+        TranslateContext.Provider,
+        { value: (text: string) => text },
+        React.createElement(WinnerPrediction, {
+          league: leagueID,
+          candidates: [{ club: "A", name: "Alpha", teamScore: null }],
+          pick: null,
+          actualWinners: [],
+          gameStart: now + 100,
+          deadline: "start",
+          readOnly: false,
+        }),
+      ),
+    );
+    expect(markup).toContain('role="combobox"');
+    expect(markup).toContain("Winner pick");
   });
 });
