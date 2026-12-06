@@ -90,6 +90,11 @@ function AdminPanelAdmin({
   const [winnerDeadline, setWinnerDeadline] = useState(
     leagueSettings.winnerDeadline,
   );
+  const [rankingScope, setRankingScope] = useState(leagueSettings.rankingScope);
+  const [rankingSize, setRankingSize] = useState(leagueSettings.rankingSize);
+  const [rankingPoints, setRankingPoints] = useState(
+    leagueSettings.rankingPoints,
+  );
   const Router = useRouter();
   return (
     <>
@@ -220,12 +225,17 @@ function AdminPanelAdmin({
       <br />
       {!!predictionsEnabled && (
         <>
-          {leagueSettings.predictionType === "winner" && (
+          {(leagueSettings.predictionType === "winner" ||
+            leagueSettings.predictionType === "ranking") && (
             <>
               <TextField
                 select
                 id="winnerDeadline"
-                label={t("Winner prediction deadline")}
+                label={t(
+                  leagueSettings.predictionType === "ranking"
+                    ? "Ranking prediction deadline"
+                    : "Winner prediction deadline",
+                )}
                 size="small"
                 value={winnerDeadline}
                 onChange={(event) => setWinnerDeadline(event.target.value)}
@@ -239,42 +249,77 @@ function AdminPanelAdmin({
               <br />
             </>
           )}
-          <TextField
-            id="predictWinner"
-            variant="outlined"
-            size="small"
-            label={t("Points for Predicting Winner")}
-            type="number"
-            onChange={(val) => {
-              setPredictWinner(parseInt(val.target.value));
-            }}
-            value={predictWinner}
-          />
-          <br />
-          <TextField
-            id="predictDifference"
-            variant="outlined"
-            size="small"
-            label={t("Points for Predicting Goal Difference")}
-            type="number"
-            onChange={(val) => {
-              setPredictDifference(parseInt(val.target.value));
-            }}
-            value={predictDifference}
-          />
-          <br />
-          <TextField
-            id="predictExact"
-            variant="outlined"
-            size="small"
-            label={t("Points for Predicting Exact Score")}
-            type="number"
-            onChange={(val) => {
-              setPredictExact(parseInt(val.target.value));
-            }}
-            value={predictExact}
-          />
-          <br />
+          {leagueSettings.predictionType === "ranking" && (
+            <>
+              <TextField
+                select
+                label={t("Ranking scope")}
+                value={rankingScope}
+                disabled={!!leagueSettings.rankingLocked}
+                onChange={(event) => setRankingScope(event.target.value)}
+              >
+                <MenuItem value="event">{t("Event")}</MenuItem>
+                <MenuItem value="overall">{t("Season")}</MenuItem>
+              </TextField>
+              <TextField
+                type="number"
+                label={t("Ranking positions")}
+                value={rankingSize}
+                disabled={!!leagueSettings.rankingLocked}
+                onChange={(event) => setRankingSize(Number(event.target.value))}
+              />
+              <TextField
+                type="number"
+                label={t("Points per correct position")}
+                value={rankingPoints}
+                disabled={!!leagueSettings.rankingLocked}
+                onChange={(event) =>
+                  setRankingPoints(Number(event.target.value))
+                }
+              />
+              <br />
+            </>
+          )}
+          {leagueSettings.predictionType !== "ranking" && (
+            <>
+              <TextField
+                id="predictWinner"
+                variant="outlined"
+                size="small"
+                label={t("Points for Predicting Winner")}
+                type="number"
+                onChange={(val) => {
+                  setPredictWinner(parseInt(val.target.value));
+                }}
+                value={predictWinner}
+              />
+              <br />
+              <TextField
+                id="predictDifference"
+                variant="outlined"
+                size="small"
+                label={t("Points for Predicting Goal Difference")}
+                type="number"
+                onChange={(val) => {
+                  setPredictDifference(parseInt(val.target.value));
+                }}
+                value={predictDifference}
+              />
+              <br />
+              <TextField
+                id="predictExact"
+                variant="outlined"
+                size="small"
+                label={t("Points for Predicting Exact Score")}
+                type="number"
+                onChange={(val) => {
+                  setPredictExact(parseInt(val.target.value));
+                }}
+                value={predictExact}
+              />
+              <br />
+            </>
+          )}
         </>
       )}
       <Autocomplete<AdminUserData, true, false, true, "div">
@@ -411,6 +456,9 @@ function AdminPanelAdmin({
                 predictDifference,
                 predictExact,
                 winnerDeadline,
+                ...(leagueSettings.predictionType === "ranking"
+                  ? { rankingScope, rankingSize, rankingPoints }
+                  : {}),
                 archive,
               },
             }),
@@ -510,10 +558,15 @@ function AdminPanelView({ leagueSettings }: AdminPanelProps) {
       </h2>
       {leagueSettings.predictionsEnabled && (
         <>
-          {leagueSettings.predictionType === "winner" && (
+          {(leagueSettings.predictionType === "winner" ||
+            leagueSettings.predictionType === "ranking") && (
             <p>
               {t("{label}: {value}", {
-                label: t("Winner prediction deadline"),
+                label: t(
+                  leagueSettings.predictionType === "ranking"
+                    ? "Ranking prediction deadline"
+                    : "Winner prediction deadline",
+                ),
                 value:
                   leagueSettings.winnerDeadline === "unlimited"
                     ? t("Always editable")
@@ -521,24 +574,47 @@ function AdminPanelView({ leagueSettings }: AdminPanelProps) {
               })}
             </p>
           )}
-          <p>
-            {t("{label}: {value}", {
-              label: t("Points for Predicting Winner"),
-              value: leagueSettings.predictWinner,
-            })}
-          </p>
-          <p>
-            {t("{label}: {value}", {
-              label: t("Points for Predicting Goal Difference"),
-              value: leagueSettings.predictDifference,
-            })}
-          </p>
-          <p>
-            {t("{label}: {value}", {
-              label: t("Points for Predicting Exact Score"),
-              value: leagueSettings.predictExact,
-            })}
-          </p>
+          {leagueSettings.predictionType === "ranking" && (
+            <>
+              <p>
+                {t("Ranking scope")}:{" "}
+                {t(
+                  leagueSettings.rankingScope === "overall"
+                    ? "Season"
+                    : "Event",
+                )}
+              </p>
+              <p>
+                {t("Ranking positions")}: {leagueSettings.rankingSize}
+              </p>
+              <p>
+                {t("Points per correct position")}:{" "}
+                {leagueSettings.rankingPoints}
+              </p>
+            </>
+          )}
+          {leagueSettings.predictionType !== "ranking" && (
+            <>
+              <p>
+                {t("{label}: {value}", {
+                  label: t("Points for Predicting Winner"),
+                  value: leagueSettings.predictWinner,
+                })}
+              </p>
+              <p>
+                {t("{label}: {value}", {
+                  label: t("Points for Predicting Goal Difference"),
+                  value: leagueSettings.predictDifference,
+                })}
+              </p>
+              <p>
+                {t("{label}: {value}", {
+                  label: t("Points for Predicting Exact Score"),
+                  value: leagueSettings.predictExact,
+                })}
+              </p>
+            </>
+          )}
         </>
       )}
       {Boolean(leagueSettings.archived) && (

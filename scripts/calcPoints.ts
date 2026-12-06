@@ -13,6 +13,10 @@ import {
   winnerPredictionPoints,
 } from "../Modules/winnerPredictions";
 import { winnerPickKey } from "../Modules/predictions";
+import {
+  parseRankingPick,
+  rankingPredictionPoints,
+} from "../Modules/rankingPredictions";
 
 async function top11(userID: number, leagueID: number) {
   const leagueSettings = await db
@@ -217,6 +221,14 @@ export async function calcHistoricalPredictionPoints(
   // "score" runs the classic home/away logic below. "winner" has its own
   // scoring (single winner pick); see calcHistoricalWinnerPredictionPoints.
   const predictionType = parsePredictionType(settings.predictionType);
+  if (predictionType === "ranking") {
+    return calcRankingPredictionPoints(
+      matchday.user,
+      matchday.leagueID,
+      settings,
+      matchday,
+    );
+  }
   if (!isImplementedPredictionType(predictionType)) {
     return 0;
   }
@@ -264,6 +276,9 @@ export async function calcPredictionsPointsNow(
     return 0;
   }
   const predictionType = parsePredictionType(settings.predictionType);
+  if (predictionType === "ranking") {
+    return calcRankingPredictionPoints(user.user, user.leagueID, settings);
+  }
   if (!isImplementedPredictionType(predictionType)) {
     return 0;
   }
@@ -360,6 +375,135 @@ async function isCompetitionConcluded(
     .limit(1)
     .executeTakeFirst();
   return openCurrent === undefined;
+}
+
+async function calcRankingPredictionPoints(
+  user: number,
+  leagueID: number,
+  settings: Selectable<LeagueSettings>,
+  matchday?: Selectable<Points>,
+): Promise<number> {
+  const historical = matchday
+    ? await db
+        .selectFrom("historicalClubs")
+        .select(["club", "teamScore", "gameStart", "seasonID"])
+        .where("league", "=", settings.league)
+        .where("time", "=", matchday.time)
+        .execute()
+    : [];
+  const current = !matchday
+    ? await db
+        .selectFrom("clubs")
+        .select(["club", "teamScore", "gameStart", "seasonID"])
+        .where("league", "=", settings.league)
+        .execute()
+    : [];
+  if (settings.rankingScope === "overall") {
+    const seasonID = matchday ? historical[0]?.seasonID : settings.seasonID;
+    if (
+      !seasonID ||
+      !(await isCompetitionConcluded(settings.league, seasonID))
+    ) {
+      return 0;
+    }
+    const [allHistorical, allCurrent, pick] = await Promise.all([
+      db
+        .selectFrom("historicalClubs")
+        .select(["club", "teamScore", "time", "gameStart"])
+        .where("league", "=", settings.league)
+        .where("seasonID", "=", seasonID)
+        .execute(),
+      db
+        .selectFrom("clubs")
+        .select(["club", "teamScore", "gameStart"])
+        .where("league", "=", settings.league)
+        .where("seasonID", "=", seasonID)
+        .execute(),
+      db
+        .selectFrom("rankingPredictions")
+        .select("outcome")
+        .where("leagueID", "=", leagueID)
+        .where("user", "=", user)
+        .where("scope", "=", "overall")
+        .where("seasonID", "=", seasonID)
+        .where("gameStart", "=", 0)
+        .executeTakeFirst(),
+    ]);
+    const archivedParticipants = new Set(
+      allHistorical.map((row) => JSON.stringify([row.club, row.gameStart])),
+    );
+    const unarchivedCurrent = allCurrent.filter(
+      (row) =>
+        !archivedParticipants.has(JSON.stringify([row.club, row.gameStart])),
+    );
+    if (
+      matchday
+        ? unarchivedCurrent.length > 0 ||
+          allHistorical.reduce(
+            (latest, row) => Math.max(latest, row.time),
+            -Infinity,
+          ) !== matchday.time
+        : unarchivedCurrent.length === 0
+    ) {
+      return 0;
+    }
+    return rankingPredictionPoints(
+      parseRankingPick(pick?.outcome ?? ""),
+      aggregateScores([...allHistorical, ...unarchivedCurrent]),
+      settings.rankingPoints,
+    );
+  }
+  const archivedEvents = !matchday
+    ? await db
+        .selectFrom("historicalClubs")
+        .select(["seasonID", "gameStart"])
+        .where("league", "=", settings.league)
+        .distinct()
+        .execute()
+    : [];
+  const archivedEventKeys = new Set(
+    archivedEvents.map((row) =>
+      JSON.stringify([row.seasonID ?? "", row.gameStart]),
+    ),
+  );
+  const participants = matchday
+    ? historical
+    : current.filter(
+        (row) =>
+          (!settings.seasonID || row.seasonID === settings.seasonID) &&
+          !archivedEventKeys.has(
+            JSON.stringify([row.seasonID ?? "", row.gameStart]),
+          ),
+      );
+  const picks = await db
+    .selectFrom("rankingPredictions")
+    .select(["outcome", "gameStart", "seasonID"])
+    .where("leagueID", "=", leagueID)
+    .where("user", "=", user)
+    .where("scope", "=", "event")
+    .execute();
+  const groups = new Map<string, typeof participants>();
+  for (const participant of participants) {
+    const key = JSON.stringify([
+      participant.seasonID ?? "",
+      participant.gameStart,
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(participant);
+    groups.set(key, group);
+  }
+  let total = 0;
+  for (const [key, group] of Array.from(groups)) {
+    const pick = picks.find(
+      (row) => JSON.stringify([row.seasonID, row.gameStart]) === key,
+    );
+    total += rankingPredictionPoints(
+      parseRankingPick(pick?.outcome ?? ""),
+      group,
+      settings.rankingPoints,
+    );
+  }
+  return total;
 }
 
 /**

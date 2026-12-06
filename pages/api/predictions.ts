@@ -9,6 +9,7 @@ import {
 } from "../../Modules/predictionTypes";
 import { winnerPickKey } from "../../Modules/predictions";
 import { getSeasonStart, winnerPickIsOpen } from "../../Modules/winnerDeadline";
+import { saveRankingPrediction } from "../../Modules/saveRankingPrediction";
 
 export default async function handler(
   req: NextApiRequest,
@@ -22,6 +23,7 @@ export default async function handler(
     away: number;
     gameStart: number;
     club?: string;
+    ranking?: unknown;
   } = req.body;
   if (req.method !== "POST") {
     res.status(405).end(`Method ${req.method} Not Allowed`);
@@ -58,6 +60,16 @@ export default async function handler(
   // prediction type. "winner" leagues save a single winner pick instead (see
   // saveWinnerPick); unimplemented outcome types are rejected.
   const predictionType = parsePredictionType(leagueSettings.predictionType);
+  if (predictionType === "ranking") {
+    const result = await saveRankingPrediction(
+      body.league,
+      id,
+      body.ranking,
+      body.gameStart,
+    );
+    res.status(result.status).end(result.message);
+    return;
+  }
   if (!isImplementedPredictionType(predictionType)) {
     res
       .status(400)

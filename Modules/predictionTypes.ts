@@ -9,12 +9,7 @@
 // ranking/order of finish) can eventually plug in their own outcome shape,
 // storage, and scoring without every league being forced into home/away.
 //
-// Scope of this phase: "score" (the existing home/away logic) and "winner"
-// (a single winner pick, scored against the participant with the highest
-// event score — see Modules/winnerPredictions.ts) are implemented
-// end-to-end. "ranking" (a full order/finish) is declared here as a known
-// future value but is NOT yet implemented; leagues configured with it score
-// 0 until a reference plugin needs it.
+// Score, winner and ordered ranking predictions have separate implementations.
 export type PredictionType = "score" | "winner" | "ranking";
 
 // For the "winner" prediction type, decides what a pick means and when it is
@@ -74,8 +69,7 @@ export function parseWinnerScope(
 
 /**
  * Whether a prediction type has an actual scoring/storage implementation
- * today. "score" (home/away) and "winner" (single winner pick) do;
- * "ranking" is a reserved name for a future reference plugin to implement.
+ * today.
  *
  * @param {PredictionType} predictionType - The prediction type to check.
  * @return {boolean} True if fully implemented.
@@ -83,5 +77,5 @@ export function parseWinnerScope(
 export function isImplementedPredictionType(
   predictionType: PredictionType,
 ): boolean {
-  return predictionType === "score" || predictionType === "winner";
+  return knownPredictionTypes.includes(predictionType);
 }

@@ -68,8 +68,7 @@ export interface leagueSettings {
   rosterSlots: string;
   // The prediction outcome type this league uses (see
   // Modules/predictionTypes.ts). Defaults to "score" (home/away); "winner"
-  // (a single winner pick) is also implemented, while "ranking" is reserved
-  // for a future reference plugin.
+  // (a single winner pick) and "ranking" (ordered picks) are also supported.
   predictionType: string;
   // Plugin-supplied stable key for the active competition season.
   seasonID: string | null;
@@ -78,6 +77,10 @@ export interface leagueSettings {
   // "event"; ignored by "score" leagues. See Modules/predictionTypes.ts.
   winnerScope: string;
   winnerDeadline: string;
+  rankingScope: string;
+  rankingSize: number;
+  rankingPoints: number;
+  rankingLocked: number;
 }
 export interface leagueUsers {
   leagueID: number;

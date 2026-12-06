@@ -50,14 +50,11 @@ export const get_predictions = async (
   const leagueType = leagueSettings ? leagueSettings.league : "";
   if (checkUpdate) checkUpdate(leagueType);
   // The home/away score queries below only make sense for the "score"
-  // prediction type (see Modules/predictionTypes.ts). "winner" leagues use a
-  // dedicated reader (get_winner_predictions), and unimplemented outcome
-  // types have no storage/query yet, so both return no score predictions
-  // here rather than run a query against the wrong shape.
+  // prediction type. Winner and ranking leagues use their own readers.
   const predictionType = parsePredictionType(leagueSettings?.predictionType);
   if (
     !isImplementedPredictionType(predictionType) ||
-    predictionType === "winner"
+    predictionType !== "score"
   ) {
     return [];
   }

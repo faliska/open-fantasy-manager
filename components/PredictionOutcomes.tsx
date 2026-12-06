@@ -5,6 +5,8 @@ import type { WinnerPredictionView } from "../Modules/predictions";
 import { Game } from "./Prediction";
 import type { predictions } from "./Prediction";
 import WinnerPrediction from "./WinnerPrediction";
+import RankingPrediction from "./RankingPrediction";
+import type { RankingPredictionView } from "../Modules/rankingPredictionView";
 
 export type PredictionOutcome =
   | {
@@ -22,7 +24,7 @@ export type PredictionOutcome =
       deadline: string;
       seasonID: string | null;
     }
-  | { type: "ranking" };
+  | { type: "ranking"; view?: RankingPredictionView | null; deadline?: string };
 
 type Props = {
   league: number;
@@ -118,6 +120,47 @@ export default function PredictionOutcomes(props: Props) {
     case "winner":
       return <WinnerOutcomes {...props} outcome={outcome} />;
     case "ranking":
+      if (outcome.view) {
+        const view = outcome.view;
+        if (view.scope === "overall" && !view.seasonID) {
+          return (
+            <Grid size={{ xs: 12 }}>
+              <Alert severity="warning">
+                {t("This league's plugin has not declared a season ID")}
+              </Alert>
+            </Grid>
+          );
+        }
+        const events = view.events.filter(
+          (event) =>
+            view.scope === "overall" ||
+            props.currentMatchday > 0 ||
+            event.future === (props.currentMatchday === -1),
+        );
+        if (!events.length) {
+          return (
+            <Grid size={{ xs: 12 }}>
+              <Alert severity="info">{t("No events available")}</Alert>
+            </Grid>
+          );
+        }
+        return events.map((event) => (
+          <Grid
+            size={{ xl: 3, lg: 4, xs: 12 }}
+            key={`${event.seasonID}-${event.gameStart}`}
+          >
+            <RankingPrediction
+              league={props.league}
+              event={event}
+              size={view.size}
+              deadline={outcome.deadline ?? "start"}
+              readOnly={props.readOnly || props.currentMatchday > 0}
+              overall={view.scope === "overall"}
+              seasonStart={view.seasonStart}
+            />
+          </Grid>
+        ));
+      }
       return (
         <Grid size={{ xs: 12 }}>
           <Alert severity="info">

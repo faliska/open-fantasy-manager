@@ -162,6 +162,10 @@ export interface LeagueSettings {
   predictionsEnabled: Generated<number>;
   predictionType: Generated<string>;
   predictWinner: Generated<number>;
+  rankingLocked: Generated<number>;
+  rankingPoints: Generated<number>;
+  rankingScope: Generated<string>;
+  rankingSize: Generated<number>;
   rosterSlots: Generated<string>;
   seasonID: string | null;
   starredPercentage: Generated<number>;
@@ -241,6 +245,15 @@ export interface Predictions {
   user: number;
 }
 
+export interface RankingPredictions {
+  gameStart: number;
+  leagueID: number;
+  outcome: string;
+  scope: string;
+  seasonID: string;
+  user: number;
+}
+
 export interface Squad {
   leagueID: number;
   playeruid: string;
@@ -296,6 +309,7 @@ export interface DB {
   plugins: Plugins;
   points: Points;
   predictions: Predictions;
+  rankingPredictions: RankingPredictions;
   squad: Squad;
   transfers: Transfers;
   users: Users;

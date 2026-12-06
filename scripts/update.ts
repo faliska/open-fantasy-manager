@@ -204,11 +204,25 @@ export async function updateData(
     leagueConfigUpdate.winnerScope = parseWinnerScope(run_settings.winnerScope);
   }
   if (Object.keys(leagueConfigUpdate).length > 0) {
+    const { predictionType, ...otherConfig } = leagueConfigUpdate;
     await db
       .updateTable("leagueSettings")
-      .set(leagueConfigUpdate)
+      .set(otherConfig)
       .where("league", "=", league)
       .execute();
+    if (predictionType !== undefined) {
+      await db
+        .updateTable("leagueSettings")
+        .set({ predictionType })
+        .where("league", "=", league)
+        .where((eb) =>
+          eb.or([
+            eb("rankingLocked", "=", 0),
+            eb("predictionType", "!=", "ranking"),
+          ]),
+        )
+        .execute();
+    }
     // Persist per-league-type so newly created leagues can be seeded with the
     // plugin's roster/prediction shape immediately at creation time, instead
     // of waiting for the next update cycle (see pages/api/league/index.ts).

@@ -104,13 +104,17 @@ generalization work touches (a subset of) these:
    `club`/`opponent`/`gameStart`/`gameEnd`. The plugin contract is closer to
    generic than the DB layer already; the DB layer is the main bottleneck.
 
-**Note on where plugins actually live:** `store/` in this repo contains only
-`default_store.json`, which lists **remote URLs** to plugin definitions in the
-upstream `Lukasdotcom/fantasy-manager` repo (currently Bundesliga, EPL,
-WorldCup2026). Euro2024 and `Bundesliga_Testing` are referenced elsewhere but
-are **not** in this checkout's default store. When a phase requires validating
-backward-compat against "existing plugins", confirm with the user which plugin
-source (remote store vs. a local/test plugin) is in scope.
+**Plugin store ownership:** `store/` contains plugin sources and a
+`default_store.json` manifest. The current manifest lists remote plugin
+definitions in the third-party `Lukasdotcom/fantasy-manager` repo (Bundesliga,
+EPL, WorldCup2026), and `scripts/startup.ts` fetches that third party's store
+manifest directly. Eurovision's plugin manifest also points to files in that
+third-party repo; those URLs must not be assumed available. The planned default
+is a **self-managed store published from this repository**, replacing the
+third-party default store, not publishing our plugins to it. Until that work
+is implemented, the existing startup behavior and URLs are unchanged.
+When validating backward compatibility, confirm which existing plugin source
+(third-party store vs. local/test plugin) is in scope.
 
 ### Target design (high level)
 
@@ -255,8 +259,8 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
      `leagueSettings.predictionType`; `Modules/predictionTypes.ts` declares
      `score | winner | ranking` with `parsePredictionType` +
      `isImplementedPredictionType`; every scoring/read/save path guards on
-     `isImplementedPredictionType`. **`score` (home/away) and `winner` (single
-     winner pick) are implemented end-to-end; `ranking` still safely no-ops.**
+     `isImplementedPredictionType`. **`score` (home/away), `winner` (single
+     winner pick), and `ranking` (ordered picks) are implemented end-to-end.**
    - **`winner` outcome type — DONE (backend):** game model resolved as
      **both** per-league scopes (migration `0001-0026-0000.ts` adds
      `leagueSettings.winnerScope` = `event | overall`, plugin-declarable via
@@ -279,6 +283,14 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
      recovered safely; pure helpers in
      `Modules/winnerPredictions.ts`; read side `get_winner_predictions` in
      `Modules/predictions.ts`. Tests in `scripts/winnerPredictions.spec.ts`.
+   - **`ranking` outcome type — DONE:** migration `0001-0030-0000.ts` adds
+     per-league scope, length, points per correct position, a persistent rule
+     lock, and ordered predictions in `rankingPredictions`. Event and overall
+     scoring use descending `teamScore`; ties occupy all tied positions.
+     Overall picks require a plugin season ID. The first pick permanently locks
+     scope, length and scoring weight; the existing deadline setting applies.
+     Read, save, scoring, admin and UI paths are covered by
+     `scripts/rankingPredictions.spec.ts`.
    - Deferred steps still open:
      - [x] **Winner ties**: any participant tied for the highest score is
            accepted as a correct pick; the read API exposes all tied leaders
@@ -287,14 +299,11 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
            available on the predictions page. League admins choose whether
            picks lock at the event/season start or remain editable; the default
            is to lock at the start and the API enforces the setting.
-     - [ ] **`ranking` outcome type end-to-end** (order-of-finish), same
-           surface area as `winner` above.
+     - [x] **`ranking` outcome type end-to-end** (order-of-finish).
      - [x] Generalize prediction rendering through a typed outcome dispatcher
-           with separate score and winner inputs. Ranking remains unimplemented.
-     - [ ] Per-league scoring-weight settings currently assume the three
-           football outcomes (`predictExact`/`predictDifference`/`predictWinner`);
-           `winner` reuses `predictWinner`, but add weight config appropriate to
-           `ranking`.
+           with separate score, winner and ranking inputs.
+     - [x] Per-league ranking points per correct position, separate from the
+           football prediction weights.
 6. **Reference plugins for non-football competitions**: once the above
    lands, build one plugin per new competition family as a proof of
    concept and regression guard — e.g. Formula 1, cycling (Grand Tour),
@@ -320,10 +329,17 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
      - [ ] **Golf** reference plugin (individual athletes, tournament rounds,
            no matches).
      - [ ] **Tennis** reference plugin (individual players, bracket rounds).
-     - [ ] **Publish Eurovision** to the upstream store and add it to
-           `store/default_store.json` (currently omitted because that file
-           references remote `Lukasdotcom/main` URLs that don't host it yet, so
-           adding it would 404 at startup).
+     - [ ] **Establish a self-managed default store** hosted in this repository
+           and replace the third-party default store used by `scripts/startup.ts`.
+           Define the publication branch/release strategy and stable URLs before
+           changing the manifest or startup behavior.
+     - [ ] **Publish Eurovision in the self-managed store**: update its manifest
+           file URLs and add its published manifest URL to `store/default_store.json`
+           only after all referenced files are available at the chosen URLs.
+     - [ ] Preserve existing installations and plugin settings when switching
+           defaults. Decide how existing football plugins are made available in
+           the new store, and test discovery, installation, upgrades and store
+           failures without assuming control of third-party resources.
      - [x] Eurovision's `predictionType: "winner"` is supported by scoring
            and the winner-pick UI. Publishing and custom-formation editing
            remain open.
@@ -335,6 +351,8 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
      - [ ] Update `leagues.md` to document non-football competitions and the
            new plugin-declared `rosterSlots`/`predictionType`/`winnerScope`/
            `seasonID` settings.
+     - [ ] Document the self-managed store's publication and maintenance process,
+           including manifest/file URLs and the default-store transition.
      - [ ] Update the plugin template repo docs
            (`fantasy-manager-plugin-template`) for the additive contract fields.
      - [ ] Add non-football fixtures/assertions to `scripts/calcPoints.spec.ts`
