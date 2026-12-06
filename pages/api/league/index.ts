@@ -2,6 +2,10 @@ import { NextApiRequest, NextApiResponse } from "next";
 import db from "../../../Modules/database";
 import { getServerSession } from "next-auth";
 import { authOptions } from "#/pages/api/auth/[...nextauth]";
+import {
+  isFootballSlots,
+  parseRosterSlots,
+} from "../../../Modules/rosterSlots";
 
 export default async function handler(
   req: NextApiRequest,
@@ -83,6 +87,9 @@ export default async function handler(
             leagueID: id,
             user: session.user.id,
             admin: 1,
+            ...(isFootballSlots(parseRosterSlots(settings.rosterSlots))
+              ? {}
+              : { formation: "{}" }),
             money: await db
               .selectFrom("leagueSettings")
               .select("startMoney")

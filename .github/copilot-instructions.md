@@ -211,19 +211,18 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
    - **Status: DONE** — `parseFormation`/`Formation` (slot-keyed record,
      legacy `[n,n,n,n]` still parsed), `footballValidFormations`, and
      `top11()`/`squad.tsx`/`transfer.tsx`/squad API all iterate slots.
-   - Deferred steps still open:
-     - [ ] **`validFormations` is still football-only**: `pages/api/squad/[league].ts`
-           returns `footballValidFormations` only when the slots are exactly
-           `gk/def/mid/att`, otherwise `[]` — so a custom-slot league (e.g.
-           Eurovision) **cannot change its formation from the API/UI** and is
-           locked to whatever `leagueUsers.formation` default it was created
-           with. Add **per-league configurable roster requirements** (valid
-           formations derived from `rosterSlots` counts, or an admin-defined set)
-           so custom-slot leagues can edit their lineup.
-     - [ ] `squad.tsx` still renders the formation picker assuming the
-           football tuple shape; build a slot-generic formation editor UI.
-     - [ ] No validation that a league's default `formation` is actually
-           satisfiable by its `rosterSlots` at creation time.
+   - Deferred steps:
+     - [x] Per-league formation rules define min/max per slot, lineup total,
+           and an admin-selected default. Users edit their slot counts through
+           the squad UI; legacy football formations remain available by default.
+           First configuration migrates invalid formations, benches excess
+           unlocked picks and rejects migrations requiring locked picks to move.
+           Subsequent incompatible changes are rejected.
+     - [x] New members inherit a configured, validated default formation.
+     - [ ] Custom-slot leagues without configured rules start with an empty
+           formation and require admin configuration after creation. Integrate
+           rule configuration into league creation or a plugin-declared default
+           to make custom squads immediately usable.
 4. **Participants + events/rounds abstraction**: introduce neutral
    "participant" (generalizing `clubs`) and "event/round" (generalizing
    matches) concepts that existing football entities can specialize into,

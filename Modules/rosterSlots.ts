@@ -89,6 +89,94 @@ export function isValidPosition(
 // that leagues aren't limited to exactly 4 slots in a fixed order.
 export type Formation = Record<string, number>;
 
+export interface FormationRules {
+  total: number;
+  slots: Record<string, { min: number; max: number }>;
+  defaultFormation: Formation;
+}
+
+export function validFormationRules(
+  value: unknown,
+  rosterSlots: RosterSlot[],
+): value is FormationRules {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rules = value as FormationRules;
+  const keys = rosterSlots.map((slot) => slot.key);
+  if (
+    !keys.length ||
+    new Set(keys).size !== keys.length ||
+    keys.some((key) => !key || ["bench", "__proto__"].includes(key)) ||
+    !Number.isSafeInteger(rules.total) ||
+    rules.total < 1 ||
+    !rules.slots ||
+    typeof rules.slots !== "object" ||
+    Array.isArray(rules.slots) ||
+    Object.keys(rules.slots).length !== keys.length
+  )
+    return false;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(rules.slots, key)) return false;
+    const range = rules.slots[key];
+    if (
+      !range ||
+      !Number.isSafeInteger(range.min) ||
+      !Number.isSafeInteger(range.max) ||
+      range.min < 0 ||
+      range.max < range.min
+    ) {
+      return false;
+    }
+  }
+  return validFormation(rules.defaultFormation, rules, rosterSlots);
+}
+
+export function validFormation(
+  formation: unknown,
+  rules: FormationRules,
+  rosterSlots: RosterSlot[],
+): formation is Formation {
+  if (!formation || typeof formation !== "object" || Array.isArray(formation))
+    return false;
+  const counts = formation as Formation;
+  if (Object.keys(counts).length !== rosterSlots.length) return false;
+  let total = 0;
+  for (const { key } of rosterSlots) {
+    const count = counts[key];
+    const range = rules.slots[key];
+    if (
+      !Object.prototype.hasOwnProperty.call(counts, key) ||
+      !range ||
+      !Number.isSafeInteger(count) ||
+      count < range.min ||
+      count > range.max
+    )
+      return false;
+    total += count;
+  }
+  return total === rules.total;
+}
+
+export function parseFormationRules(
+  value: string | null | undefined,
+  slots: RosterSlot[],
+): FormationRules | null {
+  if (!value) return null;
+  try {
+    const rules: unknown = JSON.parse(value);
+    return validFormationRules(rules, slots) ? rules : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isFootballSlots(slots: RosterSlot[]): boolean {
+  const keys = new Set(slots.map((slot) => slot.key));
+  return (
+    slots.length === 4 &&
+    ["gk", "def", "mid", "att"].every((key) => keys.has(key))
+  );
+}
+
 /**
  * Parses a league user's stored `formation` value into a slot-keyed
  * `Formation`. Supports both the legacy positional array format (e.g.

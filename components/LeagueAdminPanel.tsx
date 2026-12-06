@@ -15,6 +15,7 @@ import { BoxTypeMap } from "@mui/system";
 import { useRouter } from "next/router";
 import { leagueSettings as leagueSettingsDB } from "#/types/database";
 import { useSession } from "next-auth/react";
+import FormationRulesEditor from "./FormationRulesEditor";
 export interface AdminUserData {
   user: number;
   admin: number;
@@ -130,6 +131,7 @@ function AdminPanelAdmin({
       <br />
       {!!fantasyEnabled && (
         <>
+          <FormationRulesEditor settings={leagueSettings} />
           <TextField
             id="startingMoney"
             variant="outlined"

@@ -9,6 +9,7 @@ import { calcPointsType } from "./calcPoints";
 import plugins from "./data"; // This is the compiled plugins object
 import { downloadPicture } from "./pictures";
 import { sql } from "kysely";
+import { parseRosterSlots } from "#Modules/rosterSlots";
 import fs from "fs";
 import {
   parsePredictionType,
@@ -204,12 +205,46 @@ export async function updateData(
     leagueConfigUpdate.winnerScope = parseWinnerScope(run_settings.winnerScope);
   }
   if (Object.keys(leagueConfigUpdate).length > 0) {
-    const { predictionType, ...otherConfig } = leagueConfigUpdate;
+    const { predictionType, rosterSlots, ...otherConfig } = leagueConfigUpdate;
     await db
       .updateTable("leagueSettings")
       .set(otherConfig)
       .where("league", "=", league)
       .execute();
+    if (rosterSlots !== undefined) {
+      await db
+        .updateTable("leagueSettings")
+        .set({ rosterSlots })
+        .where("league", "=", league)
+        .where("formationRules", "is", null)
+        .execute();
+      const configured = await db
+        .selectFrom("leagueSettings")
+        .select(["leagueID", "rosterSlots", "formationRules"])
+        .where("league", "=", league)
+        .where("formationRules", "is not", null)
+        .execute();
+      const incomingKeys = parseRosterSlots(rosterSlots)
+        .map((slot) => slot.key)
+        .sort();
+      for (const setting of configured) {
+        const existingKeys = parseRosterSlots(setting.rosterSlots)
+          .map((slot) => slot.key)
+          .sort();
+        if (JSON.stringify(existingKeys) === JSON.stringify(incomingKeys)) {
+          await db
+            .updateTable("leagueSettings")
+            .set({ rosterSlots })
+            .where("leagueID", "=", setting.leagueID)
+            .where("formationRules", "=", setting.formationRules)
+            .execute();
+        } else {
+          console.error(
+            `Plugin ${league} changed roster slot keys for configured league ${setting.leagueID}`,
+          );
+        }
+      }
+    }
     if (predictionType !== undefined) {
       await db
         .updateTable("leagueSettings")

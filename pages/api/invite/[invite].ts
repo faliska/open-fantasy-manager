@@ -1,7 +1,12 @@
 import db from "../../../Modules/database";
 import { getServerSession } from "next-auth";
-import { authOptions } from "#/pages/api/auth/[...nextauth]";
+import { authOptions } from "../auth/[...nextauth]";
 import { NextApiRequest, NextApiResponse } from "next";
+import {
+  isFootballSlots,
+  parseFormationRules,
+  parseRosterSlots,
+} from "../../../Modules/rosterSlots";
 // Used to join a league
 export default async function handler(
   req: NextApiRequest,
@@ -20,36 +25,46 @@ export default async function handler(
       res.redirect(308, "/404").end();
       return;
     }
-    // Gets the info for the league
-    const leagueName = await db
-      .selectFrom("leagueSettings")
-      .select(["leagueName"])
-      .where("leagueID", "=", invite.leagueID)
-      .where("archived", "=", 0)
-      .executeTakeFirst();
-    // Checks if the league exists
-    if (leagueName !== undefined) {
+    const join = await db.transaction().execute(async (trx) => {
+      const leagueName = await trx
+        .selectFrom("leagueSettings")
+        .select(["leagueName", "rosterSlots", "formationRules"])
+        .where("leagueID", "=", invite.leagueID)
+        .where("archived", "=", 0)
+        .executeTakeFirst();
+      if (leagueName === undefined) return "missing";
+      const slots = parseRosterSlots(leagueName.rosterSlots);
+      const rules = parseFormationRules(leagueName.formationRules, slots);
+      if (leagueName.formationRules && !rules) return "invalid";
       // Checks if the user has already joined the league
-      const leagueUsers = await db
+      const leagueUsers = await trx
         .selectFrom("leagueUsers")
         .selectAll()
         .where("leagueID", "=", invite.leagueID)
         .where("user", "=", session.user.id)
         .execute();
-      // Adds the user in the database if they have not joined yet
-      if (leagueUsers.length == 0) {
-        await db
-          .insertInto("leagueUsers")
-          .values({
-            leagueID: invite.leagueID,
-            user: session.user.id,
-            money: (eb) =>
-              eb
-                .selectFrom("leagueSettings")
-                .select("startMoney")
-                .where("leagueID", "=", invite.leagueID),
-          })
-          .execute();
+      if (leagueUsers.length > 0) return "existing";
+      await trx
+        .insertInto("leagueUsers")
+        .values({
+          leagueID: invite.leagueID,
+          user: session.user.id,
+          ...(rules
+            ? { formation: JSON.stringify(rules.defaultFormation) }
+            : isFootballSlots(slots)
+              ? {}
+              : { formation: "{}" }),
+          money: (eb) =>
+            eb
+              .selectFrom("leagueSettings")
+              .select("startMoney")
+              .where("leagueID", "=", invite.leagueID),
+        })
+        .execute();
+      return "joined";
+    });
+    if (join !== "missing" && join !== "invalid") {
+      if (join === "joined") {
         // Makes sure to add 0 point matchdays for every matchday that has already happened.
         await db
           .selectFrom("points")

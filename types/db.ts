@@ -152,6 +152,7 @@ export interface LeagueSettings {
   archived: Generated<number>;
   duplicatePlayers: Generated<number>;
   fantasyEnabled: Generated<number>;
+  formationRules: string | null;
   inactiveDays: Generated<number>;
   league: string;
   leagueID: Generated<number>;

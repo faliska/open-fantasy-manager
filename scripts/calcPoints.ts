@@ -867,7 +867,10 @@ export async function calcPointsType(leagueInput: string | number) {
  *
  * @param {number} leagueID_input - The league id.
  */
-export async function calcPointsLeague(leagueID_input: number) {
+export async function calcPointsLeague(
+  leagueID_input: number,
+  runTop11 = true,
+) {
   const leagueSetting = await db
     .selectFrom("leagueSettings")
     .select(["leagueID", "league"])
@@ -920,7 +923,7 @@ export async function calcPointsLeague(leagueID_input: number) {
       .where("top11", "=", 1)
       .executeTakeFirst();
 
-    if (top11Setting) {
+    if (top11Setting && runTop11) {
       await top11(e.user, e.leagueID);
     }
 
