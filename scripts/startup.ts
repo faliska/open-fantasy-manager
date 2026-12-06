@@ -10,6 +10,7 @@ import { ReadableStream } from "stream/web";
 import { createConfig, migrateToLatest } from "#scripts/migrate";
 import db from "#database"; // Kysely instance
 import { Selectable } from "kysely";
+import { loadDefaultStore, migrateDefaultPlugins } from "./defaultStore";
 
 // Load environment variables
 if (process.env.APP_ENV !== "test") {
@@ -24,34 +25,26 @@ async function compilePlugins() {
   let mainFileText =
     "export const plugins: { [key: string]: dataGetter } = {\n";
 
-  const request =
-    process.env.APP_ENV !== "test"
-      ? await fetch(
-          "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/default_store.json",
-        ).catch((err) => {
-          console.error("Could not get the default store:", err);
-          return "error" as const; // Ensure type is 'error' literal
-        })
-      : ("error" as const);
-
   const defaultStore: string[] =
-    request instanceof Response
-      ? await request.json().catch((err) => {
-          console.error("Could not parse the default store JSON:", err);
-          return [];
-        })
-      : // Uses a fallback store if the request fails(this is also the testing store)
-        [
+    process.env.APP_ENV === "test"
+      ? [
           "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/Bundesliga_Testing/Bundesliga_Testing.json",
-        ];
+        ]
+      : await loadDefaultStore();
+
+  const currentVersion = (await import("../package.json")).default.version;
+  const pluginsToInsert =
+    process.env.APP_ENV === "test"
+      ? defaultStore
+      : await migrateDefaultPlugins(db, defaultStore, currentVersion);
 
   // Installs all plugins that should be installed by default
-  if (defaultStore.length > 0) {
+  if (pluginsToInsert.length > 0) {
     await db
       .insertInto("plugins")
       .onConflict((eb) => eb.doNothing())
       .values(
-        defaultStore.map((pluginUrl) => ({
+        pluginsToInsert.map((pluginUrl) => ({
           name: "",
           settings: "{}",
           enabled: 0,
@@ -66,8 +59,6 @@ async function compilePlugins() {
   if (process.env.APP_ENV === "test") {
     await db.updateTable("plugins").set({ enabled: 1 }).execute(); // This will enable ALL plugins
   }
-
-  const currentVersion = (await import("../package.json")).default.version;
 
   // Makes sure that the store is correct
   await db
@@ -88,11 +79,28 @@ async function compilePlugins() {
 
   await Promise.all(
     pluginRecords.map(async (pluginEntry) => {
+      const hash = createHash("sha256").update(pluginEntry.url).digest("hex");
+      const pluginDir = `scripts/data/${hash}`;
+      const useInstalledPlugin = () => {
+        if (
+          pluginEntry.installed &&
+          (fs.existsSync(`${pluginDir}/index.ts`) ||
+            fs.existsSync(`${pluginDir}/index.js`))
+        ) {
+          mainFileTextStart += `import plugin${hash} from "./data/${hash}";\n`;
+          mainFileText += `  "${pluginEntry.url}":\n    plugin${hash},\n`;
+        }
+      };
       const dataResponse = await fetch(pluginEntry.url).catch(
         () => "error" as const,
       );
-      if (dataResponse === "error" || !(dataResponse instanceof Response)) {
+      if (
+        dataResponse === "error" ||
+        !(dataResponse instanceof Response) ||
+        !dataResponse.ok
+      ) {
         console.log(`Failed to fetch plugin data from ${pluginEntry.url}`);
+        useInstalledPlugin();
         return;
       }
 
@@ -101,6 +109,7 @@ async function compilePlugins() {
         .catch(() => "error" as const);
       if (jsonStore === "error") {
         console.log(`Failed to parse JSON for plugin at ${pluginEntry.url}`);
+        useInstalledPlugin();
         return;
       }
 
@@ -131,9 +140,6 @@ async function compilePlugins() {
           .execute();
         return;
       }
-
-      const hash = createHash("sha256").update(pluginEntry.url).digest("hex");
-      const pluginDir = `scripts/data/${hash}`;
 
       if (
         pluginEntry.version !== jsonStore.version ||
