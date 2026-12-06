@@ -1,13 +1,13 @@
 {
   "id": "WorldCup2026",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "min_version": "1.20.0",
   "description": "This is for the 2026 World Cup.",
   "files": [
-    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/WorldCup2026/index.ts",
-    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/WorldCup2026/types.ts",
-    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/WorldCup2026/typePlayers.ts",
-    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/WorldCup2026/typeTeams.ts",
-    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/WorldCup2026/typeRounds.ts"
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/WorldCup2026/index.ts",
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/WorldCup2026/types.ts",
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/WorldCup2026/typePlayers.ts",
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/WorldCup2026/typeTeams.ts",
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/WorldCup2026/typeRounds.ts"
   ]
 }
