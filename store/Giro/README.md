@@ -1,0 +1,50 @@
+# Giro reference plugin
+
+This local reference plugin uses the official Giro d'Italia team and stage
+classification pages for the current edition. It compares available stage
+results with Wikidata and logs matches, name differences and missing entries.
+The official result determines points; a missing or delayed Wikidata result does
+not block scoring. Wikidata names can differ even for the same rider.
+
+The official pages are not a documented open API. Their structure, availability,
+reuse conditions and update timing can change. Check the organizer's current
+terms before deploying. The plugin is not published or installable from the
+default store until the self-managed store and its URLs are established.
+
+## Configuration
+
+The plugin settings are strings:
+
+- `year`: the edition's year, such as `2026`. The official calendar must match.
+- `wikidataRace`: the Wikidata item for that edition, such as `Q136215113` for
+  the 2026 Giro.
+- `roles`: a JSON object mapping **every** rider's official URL slug to `gc`,
+  `sprinter` or `climber`, for example `{"example-rider":"gc"}`. Assignments
+  and values are illustrative fantasy classifications, not official roles. The
+  plugin fails closed until every listed rider has a valid assignment.
+
+To list the current rider slugs and names from the official site:
+
+```sh
+npx ts-node --project=tsconfig2.json -e "import {fetchRiders} from './store/Giro/official'; fetchRiders().then(r => console.log(JSON.stringify(r, null, 2)))"
+```
+
+The plugin uses a fixed cost of 1,000,000 per rider and does not infer withdrawals
+or current availability from the startlist. Forecasts are therefore unknown.
+League administrators configure formation rules during league creation.
+
+## Stage and scoring
+
+The market and predictions close at 00:00 UTC on the stage date. At or after
+20:00 UTC, the plugin accepts the official order only if it includes at least
+75% of the listed riders and has ten unique, ordered finishers from the
+startlist. This is a conservative heuristic, not a guarantee of official
+finality. Points for positions 1–10 are 25, 18, 15, 12, 10, 8, 6, 4, 2, 1;
+other participants receive zero. Stage-winner predictions use the same result.
+
+The next market opens only after the previous result has been stored and scored.
+Missing or inconsistent source data blocks updates rather than inventing a
+result. If the server misses the next stage's deadline, automatic progression
+stops and requires manual recovery; retrospective corrections after a stage has
+been archived are not applied automatically. Race-edition rollover also requires
+manual intervention. Calendar and startlist data are cached for one hour.

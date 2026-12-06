@@ -325,8 +325,11 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
    - Deferred steps still open:
      - [ ] **Formula 1** reference plugin (driver + constructor roster
            slots, race-by-race scoring, race-winner prediction).
-     - [ ] **Cycling (Grand Tour)** reference plugin (stage points,
-           GC/sprinter/climber slots).
+     - [ ] **Cycling (Grand Tour)** reference plugin: the local Giro prototype
+           uses official stage results, manual GC/sprinter/climber roles and a
+           Wikidata comparison. Publication through the self-managed store,
+           withdrawal tracking, missed-stage recovery and edition rollover
+           remain open; see `store/Giro/README.md`.
      - [ ] **Golf** reference plugin (individual athletes, tournament rounds,
            no matches).
      - [ ] **Tennis** reference plugin (individual players, bracket rounds).

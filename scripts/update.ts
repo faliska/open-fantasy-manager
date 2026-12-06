@@ -340,16 +340,6 @@ async function updateLockedData(
 
   await db
     .insertInto("data")
-    .values({
-      value1: `transferOpen${league}`,
-      value2: String(newTransfer),
-    })
-    .onConflict((oc) =>
-      oc.column("value1").doUpdateSet({ value2: String(newTransfer) }),
-    )
-    .execute();
-  await db
-    .insertInto("data")
     .values({ value1: `countdown${league}`, value2: countdown.toString() })
     .onConflict((oc) =>
       oc.column("value1").doUpdateSet({ value2: countdown.toString() }),
@@ -360,6 +350,17 @@ async function updateLockedData(
     // Transfer market just opened
     await endMatchday(league); // Original logic: if market opens, it implies previous matchday ended.
   }
+
+  await db
+    .insertInto("data")
+    .values({
+      value1: `transferOpen${league}`,
+      value2: String(newTransfer),
+    })
+    .onConflict((oc) =>
+      oc.column("value1").doUpdateSet({ value2: String(newTransfer) }),
+    )
+    .execute();
 
   await db
     .updateTable("players")
@@ -570,8 +571,9 @@ async function updateLockedData(
         ? false
         : lastUpdateTimestamp >
           Math.max(previousDataGameEnd, clubDataFromPlugin.gameEnd);
-      const home =
-        clubDataFromPlugin.home !== undefined
+      const home = !clubDataFromPlugin.opponent
+        ? null
+        : clubDataFromPlugin.home !== undefined
           ? clubDataFromPlugin.home
             ? 1
             : 0
@@ -656,16 +658,20 @@ async function updateLockedData(
           .where("league", "=", clubDataFromPlugin.league)
           .execute();
       }
-      if (clubDone && !gameDone) {
+      if (
+        clubDone &&
+        (!gameDone || !!run_settings?.update_points_after_game_end)
+      ) {
         if (
-          clubDataFromPlugin.opponentScore !== undefined &&
-          clubDataFromPlugin.teamScore !== undefined
+          clubDataFromPlugin.teamScore !== undefined &&
+          (!clubDataFromPlugin.opponent ||
+            clubDataFromPlugin.opponentScore !== undefined)
         ) {
           await db
             .updateTable("clubs")
             .set({
               teamScore: clubDataFromPlugin.teamScore,
-              opponentScore: clubDataFromPlugin.opponentScore,
+              opponentScore: clubDataFromPlugin.opponentScore ?? null,
             })
             .where("club", "=", clubDataFromPlugin.club)
             .where("league", "=", clubDataFromPlugin.league)
@@ -1136,6 +1142,7 @@ async function endMatchday(league: string): Promise<void> {
     .expression((eb) =>
       eb
         .selectFrom("predictions")
+        .where("league", "=", league)
         .select([
           (sle) =>
             sle
@@ -1155,7 +1162,7 @@ async function endMatchday(league: string): Promise<void> {
         ]),
     )
     .execute();
-  await db.deleteFrom("predictions").execute();
+  await db.deleteFrom("predictions").where("league", "=", league).execute();
 
   // Archive squads
   await db
@@ -1171,7 +1178,15 @@ async function endMatchday(league: string): Promise<void> {
     .expression((eb) =>
       eb
         .selectFrom("squad")
-        .where(sql.lit(true))
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom("leagueSettings")
+              .select("leagueID")
+              .whereRef("leagueSettings.leagueID", "=", "squad.leagueID")
+              .where("leagueSettings.league", "=", league),
+          ),
+        )
         .select([
           (sle) =>
             sle
@@ -1216,9 +1231,14 @@ async function endMatchday(league: string): Promise<void> {
   });
 
   const nowTime = Math.floor(Date.now() / 1000);
-  await db.deleteFrom("futureClubs").where("gameStart", "<", nowTime).execute();
+  await db
+    .deleteFrom("futureClubs")
+    .where("league", "=", league)
+    .where("gameStart", "<", nowTime)
+    .execute();
   await db
     .deleteFrom("futurePredictions")
+    .where("league", "=", league)
     .where("gameStart", "<", nowTime)
     .execute();
 

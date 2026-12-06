@@ -1,0 +1,244 @@
+import Giro from "./index";
+import {
+  fetchCalendar,
+  fetchPlacings,
+  fetchRiders,
+  parseCalendar,
+  parsePlacings,
+  parseRiders,
+  parseTeamUrls,
+} from "./official";
+import { compareWikidata } from "./wikidata";
+import type { clubs, players } from "../../types/data";
+
+jest.mock("./official", () => ({
+  ...jest.requireActual("./official"),
+  fetchCalendar: jest.fn(),
+  fetchPlacings: jest.fn(),
+  fetchRiders: jest.fn(),
+}));
+jest.mock("./wikidata", () => ({ compareWikidata: jest.fn() }));
+
+describe("Giro official source parsers", () => {
+  const calendar = Array.from(
+    { length: 21 },
+    (_, i) =>
+      `<div class="stage-item" data-stage="${i + 1}"><span class="label-4">${String(i + 1).padStart(2, "0")}/05/2026</span></div>`,
+  ).join("");
+
+  it("reads a complete dated calendar and rejects stale or invalid editions", () => {
+    expect(parseCalendar(calendar, 2026)).toHaveLength(21);
+    expect(() => parseCalendar(calendar, 2027)).toThrow();
+    expect(() =>
+      parseCalendar(calendar.replace("21/05/2026", "31/02/2026"), 2026),
+    ).toThrow();
+    expect(() =>
+      parseCalendar(
+        calendar.replace('data-stage="21"', 'data-stage="20"'),
+        2026,
+      ),
+    ).toThrow();
+  });
+
+  it("reads only official team and rider links", () => {
+    expect(
+      parseTeamUrls(
+        '<div class="wrapper-list-squadre"><a class="single-squadra" href="/en/squadre/a/"></a><a class="single-squadra" href="/en/squadre/b/"></a></div>',
+      ),
+    ).toHaveLength(2);
+    expect(
+      parseRiders(
+        '<div class="rider-item"><img alt="Example Rider"><a href="/en/atleti/example-rider/"></a></div>',
+      ),
+    ).toEqual([{ id: "example-rider", name: "Example Rider" }]);
+    expect(() =>
+      parseRiders(
+        '<div class="rider-item"><img alt="Example"><a href="https://elsewhere.test/en/atleti/a/"></a></div>',
+      ),
+    ).toThrow();
+  });
+
+  it("requires a sufficiently complete and ordered stage classification", () => {
+    const rows = Array.from(
+      { length: 12 },
+      (_, i) =>
+        `<div class="line-table"><span class="position">${i + 1}</span><a href="/en/atleti/rider-${i + 1}/"><span class="name">Rider</span><span class="surname">${i + 1}</span></a></div>`,
+    ).join("");
+    const html = `<div class="stage-item is-active" data-stage="1"></div><div data-category="tab-classifica-ORARR">${rows}</div>`;
+    expect(parsePlacings(html, 10, 1)).toHaveLength(10);
+    expect(() => parsePlacings(html, 10, 2)).toThrow();
+    expect(() => parsePlacings(html, 13, 1)).toThrow();
+    expect(() =>
+      parsePlacings(
+        html.replace('class="position">2', 'class="position">3'),
+        10,
+        1,
+      ),
+    ).toThrow();
+  });
+});
+
+describe("Wikidata comparison", () => {
+  it("reports matching, different and unresolved names without altering results", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: {
+            bindings: [
+              { rank: { value: "1" }, riderLabel: { value: "Rider One" } },
+              { rank: { value: "2" }, riderLabel: { value: "Another Name" } },
+              { rank: { value: "3" }, riderLabel: { value: "Q123" } },
+            ],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const log = jest.spyOn(console, "log").mockImplementation(() => {});
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const actual =
+        jest.requireActual<typeof import("./wikidata")>("./wikidata");
+      await actual.compareWikidata("Q123", 1, [
+        { id: "one", name: "Rider ONE", rank: 1 },
+        { id: "two", name: "Rider TWO", rank: 2 },
+        { id: "three", name: "Rider THREE", rank: 3 },
+      ]);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining("1 matching, 1 different, 8 unavailable"),
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+      log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("Giro stage progression", () => {
+  const start = Date.UTC(2026, 4, 1) / 1000;
+  const riders = Array.from({ length: 10 }, (_, i) => ({
+    id: `rider-${i + 1}`,
+    name: `Rider ${i + 1}`,
+  }));
+  const stages = Array.from({ length: 21 }, (_, i) => ({
+    number: i + 1,
+    start: start + i * 86400,
+  }));
+  const settings = {
+    year: "2026",
+    roles: JSON.stringify(
+      Object.fromEntries(
+        riders.map((rider, i) => [
+          rider.id,
+          ["gc", "sprinter", "climber"][i % 3],
+        ]),
+      ),
+    ),
+    wikidataRace: "Q123",
+  };
+  const context = (
+    players: players[] = [],
+    clubs: clubs[] = [],
+    transferOpen = true,
+  ) => ({
+    players,
+    clubs,
+    transferOpen,
+    timestamp: 0,
+  });
+  let clock: jest.SpyInstance;
+  beforeAll(() => {
+    jest.mocked(fetchCalendar).mockResolvedValue(stages);
+    jest.mocked(fetchRiders).mockResolvedValue(riders);
+    jest
+      .mocked(fetchPlacings)
+      .mockResolvedValue(riders.map((rider, i) => ({ ...rider, rank: i + 1 })));
+    clock = jest.spyOn(Date, "now");
+  });
+  afterAll(() => clock.mockRestore());
+  beforeEach(() => {
+    clock.mockReturnValue((start - 3600) * 1000);
+    jest.mocked(fetchPlacings).mockClear();
+    jest.mocked(compareWikidata).mockClear();
+  });
+  it("exposes a draftable roster before the stage with no premature scores", async () => {
+    const [open, countdown, players, clubs, config] = await Giro(
+      settings,
+      context(),
+    );
+    expect(open).toBe(true);
+    expect(countdown).toBe(3600);
+    expect(players.map((player) => player.position)).toContain("climber");
+    expect(players.every((player) => player.last_match === undefined)).toBe(
+      true,
+    );
+    expect(
+      clubs.every(
+        (club) => club.opponent === undefined && club.teamScore === undefined,
+      ),
+    ).toBe(true);
+    expect(config).toMatchObject({
+      seasonID: "giro-2026",
+      predictionType: "winner",
+      winnerScope: "event",
+    });
+    expect(fetchPlacings).not.toHaveBeenCalled();
+  });
+  it("rejects unassigned riders rather than silently dropping them", async () => {
+    await expect(Giro({ ...settings, roles: "{}" }, context())).rejects.toThrow(
+      "missing or invalid role",
+    );
+  });
+  it("scores only after the cutoff, compares Wikidata, and advances after persistence", async () => {
+    clock.mockReturnValue((start + 20 * 3600) * 1000);
+    const previous: clubs[] = [
+      {
+        league: "Giro",
+        club: "giro-rider-1",
+        gameStart: start,
+        gameEnd: start + 20 * 3600,
+      },
+    ];
+    const [open, , players, clubs] = await Giro(
+      settings,
+      context([], previous, false),
+    );
+    expect(open).toBe(false);
+    expect(players.slice(0, 3).map((player) => player.last_match)).toEqual([
+      25, 18, 15,
+    ]);
+    expect(clubs[0].teamScore).toBe(25);
+    expect(fetchPlacings).toHaveBeenCalledWith(1, 2026, 8);
+    expect(compareWikidata).toHaveBeenCalledTimes(1);
+    const [nextOpen, , nextPlayers, nextClubs] = await Giro(
+      settings,
+      context(players, clubs, false),
+    );
+    expect(nextOpen).toBe(true);
+    expect(nextClubs[0].gameStart).toBe(stages[1].start);
+    expect(nextPlayers[0].last_match).toBeUndefined();
+  });
+  it("does not advance if the result is unavailable or the next deadline was missed", async () => {
+    clock.mockReturnValue((start + 20 * 3600) * 1000);
+    const previous: clubs[] = [
+      {
+        league: "Giro",
+        club: "giro-rider-1",
+        gameStart: start,
+        gameEnd: start + 20 * 3600,
+        teamScore: 25,
+      },
+    ];
+    jest.mocked(fetchPlacings).mockRejectedValueOnce(new Error("incomplete"));
+    await expect(Giro(settings, context([], previous, false))).rejects.toThrow(
+      "incomplete",
+    );
+    clock.mockReturnValue(stages[1].start * 1000);
+    const completed = [{ uid: "giro-rider-1", last_match: 25 }] as players[];
+    await expect(
+      Giro(settings, context(completed, previous, false)),
+    ).rejects.toThrow("missed the next stage");
+  });
+});
