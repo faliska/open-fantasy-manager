@@ -8,8 +8,14 @@ import {
 import { calcPointsType } from "./calcPoints";
 import plugins from "./data"; // This is the compiled plugins object
 import { downloadPicture } from "./pictures";
-import { sql } from "kysely";
-import { parseRosterSlots } from "#Modules/rosterSlots";
+import { Selectable, sql } from "kysely";
+import type { DB } from "#type/db";
+import {
+  defaultRosterSlots,
+  parseRosterSlots,
+  validRosterSlots,
+} from "#Modules/rosterSlots";
+import { rosterSnapshotKey } from "#Modules/leagueTypeOptions";
 import fs from "fs";
 import {
   parsePredictionType,
@@ -74,13 +80,48 @@ export async function updateData(
   }
   const lastUpdateTimestamp = parseInt(lastUpdateEntry.value2, 10);
 
-  // Locks the database to prevent updates
-  await db
-    .insertInto("data")
-    .onConflict((eb) => eb.doNothing())
-    .values({ value1: `locked${league}`, value2: `locked${league}` })
-    .execute();
+  const acquired = await db.transaction().execute(async (trx) => {
+    const lock = await trx
+      .insertInto("data")
+      .onConflict((eb) => eb.doNothing())
+      .values({ value1: `locked${league}`, value2: `locked${league}` })
+      .returning("value1")
+      .executeTakeFirst();
+    if (!lock) return false;
+    await trx
+      .deleteFrom("data")
+      .where("value1", "=", rosterSnapshotKey(league))
+      .execute();
+    return true;
+  });
+  if (!acquired) return;
 
+  try {
+    await updateLockedData(
+      url,
+      file,
+      leagueData,
+      league,
+      lastUpdateTimestamp,
+      currentTime,
+    );
+  } catch (error) {
+    await db
+      .deleteFrom("data")
+      .where("value1", "=", `locked${league}`)
+      .execute();
+    throw error;
+  }
+}
+
+async function updateLockedData(
+  url: string,
+  file: string,
+  leagueData: Selectable<DB["plugins"]>,
+  league: string,
+  lastUpdateTimestamp: number,
+  currentTime: number,
+): Promise<void> {
   const oldTransferEntry = await db
     .selectFrom("data")
     .select("value2")
@@ -163,6 +204,13 @@ export async function updateData(
     clubsFromPlugin,
     run_settings,
   ] = pluginResult;
+  const declaredSlots: unknown = run_settings?.rosterSlots;
+  const snapshotSlots =
+    declaredSlots === undefined
+      ? defaultRosterSlots
+      : validRosterSlots(declaredSlots)
+        ? declaredSlots
+        : null;
 
   // Phase 6 (generalize the engine beyond football): a plugin can declare the
   // roster shape and prediction outcome type its competition needs. Apply
@@ -798,12 +846,31 @@ export async function updateData(
     }
   }
 
-  await db.deleteFrom("data").where("value1", "=", `locked${league}`).execute();
-  await db
-    .insertInto("data")
-    .values({ value1: `update${league}`, value2: "0" })
-    .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: "0" }))
-    .execute();
+  await db.transaction().execute(async (trx) => {
+    if (snapshotSlots) {
+      const value2 = JSON.stringify({
+        url: leagueData.url,
+        version: leagueData.version,
+        slots: snapshotSlots,
+      });
+      await trx
+        .insertInto("data")
+        .values({ value1: rosterSnapshotKey(league), value2 })
+        .onConflict((oc) => oc.column("value1").doUpdateSet({ value2 }))
+        .execute();
+    } else {
+      console.error(`Plugin ${league} returned invalid roster slots`);
+    }
+    await trx
+      .deleteFrom("data")
+      .where("value1", "=", `locked${league}`)
+      .execute();
+    await trx
+      .insertInto("data")
+      .values({ value1: `update${league}`, value2: "0" })
+      .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: "0" }))
+      .execute();
+  });
 }
 
 export async function startMatchday(league: string): Promise<void> {

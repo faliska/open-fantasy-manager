@@ -1,4 +1,4 @@
-import { Alert, Box, Button, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Typography } from "@mui/material";
 import { useContext, useState } from "react";
 import { useRouter } from "next/router";
 import { NotifyContext, TranslateContext } from "../Modules/context";
@@ -9,6 +9,9 @@ import {
   validFormationRules,
 } from "../Modules/rosterSlots";
 import type { leagueSettings } from "../types/database";
+import FormationRulesFields, {
+  initialFormationRules,
+} from "./FormationRulesFields";
 
 export default function FormationRulesEditor({
   settings,
@@ -21,16 +24,7 @@ export default function FormationRulesEditor({
   const slots = parseRosterSlots(settings.rosterSlots);
   const existing = parseFormationRules(settings.formationRules, slots);
   const [rules, setRules] = useState<FormationRules>(
-    () =>
-      existing ?? {
-        total: 1,
-        slots: Object.fromEntries(
-          slots.map((slot) => [slot.key, { min: 0, max: 1 }]),
-        ),
-        defaultFormation: Object.fromEntries(
-          slots.map((slot) => [slot.key, 0]),
-        ),
-      },
+    () => existing ?? initialFormationRules(slots),
   );
   const [saving, setSaving] = useState(false);
 
@@ -64,70 +58,7 @@ export default function FormationRulesEditor({
           )}
         </Alert>
       )}
-      <TextField
-        type="number"
-        label={t("Lineup total")}
-        value={rules.total}
-        onChange={(event) =>
-          setRules({ ...rules, total: Number(event.target.value) })
-        }
-      />
-      {slots.map((slot) => (
-        <Box key={slot.key} sx={{ my: 1 }}>
-          <Typography>{t(slot.label)}</Typography>
-          <TextField
-            type="number"
-            size="small"
-            label={t("Minimum")}
-            value={rules.slots[slot.key]?.min ?? 0}
-            onChange={(event) =>
-              setRules({
-                ...rules,
-                slots: {
-                  ...rules.slots,
-                  [slot.key]: {
-                    ...rules.slots[slot.key],
-                    min: Number(event.target.value),
-                  },
-                },
-              })
-            }
-          />
-          <TextField
-            type="number"
-            size="small"
-            label={t("Maximum")}
-            value={rules.slots[slot.key]?.max ?? 0}
-            onChange={(event) =>
-              setRules({
-                ...rules,
-                slots: {
-                  ...rules.slots,
-                  [slot.key]: {
-                    ...rules.slots[slot.key],
-                    max: Number(event.target.value),
-                  },
-                },
-              })
-            }
-          />
-          <TextField
-            type="number"
-            size="small"
-            label={t("Default")}
-            value={rules.defaultFormation[slot.key] ?? 0}
-            onChange={(event) =>
-              setRules({
-                ...rules,
-                defaultFormation: {
-                  ...rules.defaultFormation,
-                  [slot.key]: Number(event.target.value),
-                },
-              })
-            }
-          />
-        </Box>
-      ))}
+      <FormationRulesFields slots={slots} rules={rules} onChange={setRules} />
       <Button
         variant="outlined"
         disabled={saving || !validFormationRules(rules, slots)}

@@ -26,6 +26,7 @@ import {
   BENCH_POSITION,
   Formation,
   isFootballSlots,
+  formationsEqual,
   validFormation,
 } from "#Modules/rosterSlots";
 
@@ -322,7 +323,11 @@ export default function Home({
                 if (response.ok) setFormation(newFormation);
               });
             }}
-            value={JSON.stringify(formation)}
+            value={JSON.stringify(
+              validFormations.find((item) =>
+                formationsEqual(item, formation),
+              ) ?? formation,
+            )}
             id="formation"
           >
             {validFormations.map((val) => (

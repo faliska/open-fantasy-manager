@@ -34,6 +34,26 @@ export const defaultRosterSlots: RosterSlot[] = [
 // part of `rosterSlots` since every league has it implicitly.
 export const BENCH_POSITION = "bench";
 
+export function validRosterSlots(value: unknown): value is RosterSlot[] {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  const keys = new Set<string>();
+  for (const slot of value) {
+    if (
+      !slot ||
+      typeof slot.key !== "string" ||
+      !slot.key.trim() ||
+      slot.key === BENCH_POSITION ||
+      slot.key === "__proto__" ||
+      typeof slot.label !== "string" ||
+      !slot.label.trim() ||
+      keys.has(slot.key)
+    )
+      return false;
+    keys.add(slot.key);
+  }
+  return true;
+}
+
 /**
  * Parses the `rosterSlots` JSON column of a league's settings, falling back
  * to the football default if the value is missing or malformed.

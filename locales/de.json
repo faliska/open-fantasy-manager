@@ -1,4 +1,6 @@
 {
+  "Refresh plugin data": "Plugin-Daten aktualisieren",
+  "Plugin data is not ready": "Plugin-Daten sind noch nicht verfügbar",
   "Formation rules": "Aufstellungsregeln",
   "First configuration migrates existing formations and benches excess players.": "Die erste Konfiguration passt bestehende Aufstellungen an und setzt überzählige Spieler auf die Bank.",
   "Lineup total": "Spieler in der Aufstellung",

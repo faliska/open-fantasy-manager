@@ -219,10 +219,12 @@ PR/task" convention) so no follow-up work is lost. Treat every unchecked
            unlocked picks and rejects migrations requiring locked picks to move.
            Subsequent incompatible changes are rejected.
      - [x] New members inherit a configured, validated default formation.
-     - [ ] Custom-slot leagues without configured rules start with an empty
-           formation and require admin configuration after creation. Integrate
-           rule configuration into league creation or a plugin-declared default
-           to make custom squads immediately usable.
+     - [x] League creation requires valid formation rules for custom slots
+           and assigns their default to the creator. Slot metadata is available
+           after a successful plugin update; legacy football plugins retain
+           their default formation without extra configuration.
+     - [ ] Existing custom-slot leagues without configured rules still require
+           an admin to configure them before formations can be changed.
 4. **Participants + events/rounds abstraction**: introduce neutral
    "participant" (generalizing `clubs`) and "event/round" (generalizing
    matches) concepts that existing football entities can specialize into,
