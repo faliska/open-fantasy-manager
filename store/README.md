@@ -1,15 +1,14 @@
 # Plugin store publication
 
-The planned self-managed store is published from the `stable` branch of
+The self-managed store is published from the `stable` branch of
 `faliska/open-fantasy-manager`. Plugin manifests and their files use URLs under
 `https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/`.
 The Bundesliga, EPL and WorldCup2026 manifests in this branch are prepared to
 download their files from that location.
 
 The transition is not complete: `scripts/startup.ts` still fetches the
-third-party default store, and `default_store.json` still lists third-party
-manifests. Existing installations therefore continue to use their current
-plugin URLs and settings.
+third-party default store. Existing installations therefore continue to use
+their current plugin URLs and settings.
 
 ## Publishing and transition
 
