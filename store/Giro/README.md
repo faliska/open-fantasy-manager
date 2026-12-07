@@ -23,6 +23,13 @@ The plugin settings are strings:
   and values are illustrative fantasy classifications, not official roles. The
   plugin fails closed until every listed rider has a valid assignment.
 
+When a Giro plugin is installed, an administrator can enter the year and
+Wikidata ID in the plugin settings, select **Load Giro riders**, and assign a
+role to each rider. The list is loaded from the official source only after its
+calendar is checked against the configured year. Click **Save** to persist
+the assignments. Existing assignments are retained when the list is reloaded;
+missing or invalid roles must be corrected before the plugin can run.
+
 To list the current rider slugs and names from the official site:
 
 ```sh
