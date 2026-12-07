@@ -96,6 +96,7 @@ export function parsePlacings(
   html: string,
   minimumFinishers: number,
   stage: number,
+  riderIds: ReadonlySet<string>,
 ): Placing[] {
   const $ = load(html);
   const selected = $(".stage-item.is-active[data-stage]");
@@ -104,10 +105,12 @@ export function parsePlacings(
     Number(selected.first().attr("data-stage")) !== stage
   )
     throw new Error("Stage classification does not match the requested stage");
-  const table = $('[data-category="tab-classifica-ORARR"]').first();
-  if (table.find(".line-table").length < minimumFinishers)
+  const table = $('[data-category="tab-classifica-ORARR"]');
+  if (table.length !== 1)
+    throw new Error("Missing or ambiguous stage classification");
+  if (table.find(".line-table").length < Math.max(10, minimumFinishers))
     throw new Error("Stage classification is incomplete");
-  const rows = table.find(".line-table").slice(0, 10).toArray();
+  const rows = table.find(".line-table").toArray();
   const placings = rows.map((row, i) => {
     const link = $(row).find('a[href*="/en/atleti/"]').first();
     const id = riderId(link.attr("href"));
@@ -116,23 +119,29 @@ export function parsePlacings(
       .replace(/\s+/g, " ")
       .trim();
     const rank = Number($(row).find(".position").first().text().trim());
-    if (!name || rank !== i + 1) throw new Error("Incomplete stage result");
+    if (!name || rank !== i + 1 || !riderIds.has(id))
+      throw new Error("Incomplete or inconsistent stage result");
     return { id, name, rank };
   });
-  if (
-    placings.length !== 10 ||
-    new Set(placings.map((row) => row.id)).size !== 10
-  )
+  if (new Set(placings.map((row) => row.id)).size !== placings.length)
     throw new Error("Incomplete stage result");
-  return placings;
+  return placings.slice(0, 10);
 }
 
 async function get(url: string): Promise<string> {
   const response = await fetch(url, {
     headers: { "User-Agent": "OpenFantasyManager/1.0 (Giro reference plugin)" },
     signal: AbortSignal.timeout(20000),
+    redirect: "error",
   });
   if (!response.ok) throw new Error(`Giro source returned ${response.status}`);
+  const contentType = response.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (contentType !== "text/html" && contentType !== "application/xhtml+xml")
+    throw new Error("Giro source returned an unexpected content type");
   return response.text();
 }
 
@@ -159,8 +168,9 @@ export async function fetchPlacings(
   stage: number,
   year: number,
   minimumFinishers: number,
+  riderIds: ReadonlySet<string>,
 ): Promise<Placing[]> {
   const html = await get(`${origin}/en/classifiche/di-tappa/${stage}/`);
   parseCalendar(html, year);
-  return parsePlacings(html, minimumFinishers, stage);
+  return parsePlacings(html, minimumFinishers, stage, riderIds);
 }
