@@ -8,8 +8,16 @@ not block scoring. Wikidata names can differ even for the same rider.
 
 The official pages are not a documented open API. Their structure, availability,
 reuse conditions and update timing can change. Check the organizer's current
-terms before deploying. The plugin is not published or installable from the
-default store until the self-managed store and its URLs are established.
+terms before deploying. The plugin and its manifest are not yet published on
+`stable` or included in the default store. The prepared manifest requires
+Fantasy Manager 1.24.0 or newer; version 1.23.0 lacks the required engine
+features. Its URLs will only work after the plugin files are published.
+
+Before publication, verify the organizer's current data reuse conditions and
+the compatibility of a released 1.24.0-or-newer application. Publish and
+verify all three plugin files on `stable` before publishing its manifest. Only
+add the manifest to the default store after checking the published URLs and
+testing installation and scoring on that released application.
 
 ## Configuration
 

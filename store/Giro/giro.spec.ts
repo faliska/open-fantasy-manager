@@ -10,6 +10,11 @@ import {
 } from "./official";
 import { compareWikidata } from "./wikidata";
 import type { clubs, players } from "../../types/data";
+import fs from "fs";
+import path from "path";
+import manifest from "./Giro.json";
+import { compareSemanticVersions } from "../../Modules/semantic";
+import { version } from "../../package.json";
 
 jest.mock("./official", () => ({
   ...jest.requireActual("./official"),
@@ -18,6 +23,26 @@ jest.mock("./official", () => ({
   fetchRiders: jest.fn(),
 }));
 jest.mock("./wikidata", () => ({ compareWikidata: jest.fn() }));
+
+describe("Giro publication manifest", () => {
+  it("requires the compatible app version and includes its local dependencies", () => {
+    expect(compareSemanticVersions(manifest.min_version, "1.23.0")).toBe(-1);
+    expect(compareSemanticVersions(manifest.min_version, version)).not.toBe(-1);
+    const base =
+      "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/Giro/";
+    expect(manifest.files).toEqual(
+      expect.arrayContaining(
+        ["index.ts", "official.ts", "wikidata.ts"].map((file) => base + file),
+      ),
+    );
+    for (const url of manifest.files) {
+      expect(url.startsWith(base)).toBe(true);
+      expect(fs.existsSync(path.join(__dirname, url.slice(base.length)))).toBe(
+        true,
+      );
+    }
+  });
+});
 
 describe("Giro official source parsers", () => {
   const calendar = Array.from(
