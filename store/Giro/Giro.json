@@ -1,0 +1,28 @@
+{
+  "id": "Giro",
+  "version": "0.1.0",
+  "min_version": "1.24.0",
+  "description": "Experimental Giro d'Italia fantasy plugin with rider roles and stage-winner predictions.",
+  "files": [
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/Giro/index.ts",
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/Giro/official.ts",
+    "https://raw.githubusercontent.com/faliska/open-fantasy-manager/stable/store/Giro/wikidata.ts"
+  ],
+  "input": [
+    {
+      "variant": "string",
+      "name": "year",
+      "description": "Giro edition year."
+    },
+    {
+      "variant": "string",
+      "name": "wikidataRace",
+      "description": "Wikidata item ID for the edition."
+    },
+    {
+      "variant": "string",
+      "name": "roles",
+      "description": "Rider role assignments as a JSON object."
+    }
+  ]
+}
