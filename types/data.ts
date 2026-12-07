@@ -49,6 +49,7 @@ export type result = [
   clubs[],
   {
     update_points_after_game_end?: boolean; // Set this to true if you want the plugin to be able to change points even after the game has ended
+    blockUnavailablePurchases?: boolean; // Block new bids for players whose forecast is "m".
     // Phase 6 (generalize the engine beyond football): a plugin may declare
     // the roster shape and prediction outcome type its competition needs, so
     // that non-football competitions (individual athletes, countries/acts,

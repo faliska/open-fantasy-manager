@@ -18,6 +18,11 @@ export interface Placing {
   rank: number;
 }
 
+export interface StageResult {
+  placings: Placing[];
+  withdrawals: string[];
+}
+
 function riderId(href: string | undefined): string {
   const url = new URL(href ?? "", origin);
   const match = url.pathname.match(/^\/en\/atleti\/([^/]+)\/?$/);
@@ -128,6 +133,38 @@ export function parsePlacings(
   return placings.slice(0, 10);
 }
 
+export function parseWithdrawals(
+  html: string,
+  riderIds: ReadonlySet<string>,
+): string[] {
+  const $ = load(html);
+  const table = $('[data-category="tab-ritirati-tappa"]');
+  if (table.length > 1) throw new Error("Ambiguous Giro withdrawals");
+  if (table.length === 0) return [];
+
+  const finishers = new Set(
+    $('[data-category="tab-classifica-ORARR"] .line-table')
+      .toArray()
+      .map((row) =>
+        riderId($(row).find('a[href*="/en/atleti/"]').first().attr("href")),
+      ),
+  );
+  const withdrawals = table
+    .find(".line-table")
+    .toArray()
+    .map((row) => {
+      const id = riderId(
+        $(row).find('a[href*="/en/atleti/"]').first().attr("href"),
+      );
+      if (!riderIds.has(id) || finishers.has(id))
+        throw new Error("Inconsistent Giro withdrawal");
+      return id;
+    });
+  if (new Set(withdrawals).size !== withdrawals.length)
+    throw new Error("Duplicate Giro withdrawal");
+  return withdrawals;
+}
+
 async function get(url: string): Promise<string> {
   const response = await fetch(url, {
     headers: { "User-Agent": "OpenFantasyManager/1.0 (Giro reference plugin)" },
@@ -169,8 +206,11 @@ export async function fetchPlacings(
   year: number,
   minimumFinishers: number,
   riderIds: ReadonlySet<string>,
-): Promise<Placing[]> {
+): Promise<StageResult> {
   const html = await get(`${origin}/en/classifiche/di-tappa/${stage}/`);
   parseCalendar(html, year);
-  return parsePlacings(html, minimumFinishers, stage, riderIds);
+  return {
+    placings: parsePlacings(html, minimumFinishers, stage, riderIds),
+    withdrawals: parseWithdrawals(html, riderIds),
+  };
 }

@@ -7,6 +7,7 @@ import {
   parsePlacings,
   parseRiders,
   parseTeamUrls,
+  parseWithdrawals,
 } from "./official";
 import { compareWikidata } from "./wikidata";
 import type { clubs, players } from "../../types/data";
@@ -167,6 +168,23 @@ describe("Giro official source parsers", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("only marks explicitly listed withdrawals and rejects inconsistent rows", () => {
+    const finishers = `<div data-category="tab-classifica-ORARR"><div class="line-table"><a href="/en/atleti/a/"></a></div></div>`;
+    const withdrawn = `<div data-category="tab-ritirati-tappa"><div class="line-table"><a href="/en/atleti/b/"></a></div></div>`;
+    const ids = new Set(["a", "b"]);
+    expect(parseWithdrawals(finishers, ids)).toEqual([]);
+    expect(parseWithdrawals(finishers + withdrawn, ids)).toEqual(["b"]);
+    expect(() =>
+      parseWithdrawals(finishers + withdrawn.replace("/b/", "/a/"), ids),
+    ).toThrow();
+    expect(() =>
+      parseWithdrawals(finishers + withdrawn.replace("/b/", "/c/"), ids),
+    ).toThrow();
+    expect(() =>
+      parseWithdrawals(finishers + withdrawn + withdrawn, ids),
+    ).toThrow();
+  });
 });
 
 describe("Wikidata comparison", () => {
@@ -209,7 +227,7 @@ describe("Wikidata comparison", () => {
 
 describe("Giro stage progression", () => {
   const start = Date.UTC(2026, 4, 1) / 1000;
-  const riders = Array.from({ length: 10 }, (_, i) => ({
+  const riders = Array.from({ length: 11 }, (_, i) => ({
     id: `rider-${i + 1}`,
     name: `Rider ${i + 1}`,
   }));
@@ -243,9 +261,12 @@ describe("Giro stage progression", () => {
   beforeAll(() => {
     jest.mocked(fetchCalendar).mockResolvedValue(stages);
     jest.mocked(fetchRiders).mockResolvedValue(riders);
-    jest
-      .mocked(fetchPlacings)
-      .mockResolvedValue(riders.map((rider, i) => ({ ...rider, rank: i + 1 })));
+    jest.mocked(fetchPlacings).mockResolvedValue({
+      placings: riders
+        .slice(0, 10)
+        .map((rider, i) => ({ ...rider, rank: i + 1 })),
+      withdrawals: [],
+    });
     clock = jest.spyOn(Date, "now");
   });
   afterAll(() => clock.mockRestore());
@@ -304,7 +325,7 @@ describe("Giro stage progression", () => {
     expect(fetchPlacings).toHaveBeenCalledWith(
       1,
       2026,
-      8,
+      9,
       new Set(riders.map((rider) => rider.id)),
     );
     expect(compareWikidata).toHaveBeenCalledTimes(1);
@@ -347,5 +368,34 @@ describe("Giro stage progression", () => {
       Giro({ ...settings, year: "2027" }, context()),
     ).rejects.toThrow("wrong edition");
     expect(fetchRiders).not.toHaveBeenCalled();
+  });
+
+  it("preserves confirmed withdrawals when the next stage opens", async () => {
+    clock.mockReturnValue((start + 20 * 3600) * 1000);
+    jest.mocked(fetchPlacings).mockResolvedValueOnce({
+      placings: riders
+        .slice(0, 10)
+        .map((rider, i) => ({ ...rider, rank: i + 1 })),
+      withdrawals: [riders[10].id],
+    });
+    const previous: clubs[] = [
+      {
+        league: "Giro",
+        club: "giro-rider-1",
+        gameStart: start,
+        gameEnd: start + 20 * 3600,
+      },
+    ];
+    const [, , scoredPlayers, scoredClubs, config] = await Giro(
+      settings,
+      context([], previous, false),
+    );
+    expect(scoredPlayers[10].forecast).toBe("m");
+    expect(config?.blockUnavailablePurchases).toBe(true);
+    const [, , nextPlayers] = await Giro(
+      settings,
+      context(scoredPlayers, scoredClubs, false),
+    );
+    expect(nextPlayers[10].forecast).toBe("m");
   });
 });

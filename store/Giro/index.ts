@@ -52,14 +52,25 @@ const giro: dataGetter = async (settings, past) => {
     throw new Error("Giro: previous event is not in this calendar");
   let stage = prior ?? stages.find((item) => item.start + 86400 > now);
   if (!stage) throw new Error("Giro: race has already finished");
-  let results: Awaited<ReturnType<typeof fetchPlacings>> | undefined;
+  let results:
+    | Awaited<ReturnType<typeof fetchPlacings>>["placings"]
+    | undefined;
+  const withdrawn = new Set(
+    prior
+      ? past.players
+          .filter((player) => player.forecast === "m")
+          .map((player) => player.uid)
+      : [],
+  );
   if (now >= stage.start + 20 * 3600) {
-    results = await fetchPlacings(
+    const stageResult = await fetchPlacings(
       stage.number,
       year,
       Math.ceil(riders.length * 0.75),
       new Set(riders.map((rider) => rider.id)),
     );
+    results = stageResult.placings;
+    for (const id of stageResult.withdrawals) withdrawn.add(`giro-${id}`);
     if (
       results.some((result) => !riders.some((rider) => rider.id === result.id))
     )
@@ -108,7 +119,7 @@ const giro: dataGetter = async (settings, past) => {
     height: 0,
     width: 0,
     value: 1000000,
-    forecast: "u",
+    forecast: withdrawn.has(`giro-${rider.id}`) ? "m" : "u",
     exists: true,
     ...(results ? { last_match: scores.get(rider.id) ?? 0 } : {}),
   }));
@@ -133,6 +144,7 @@ const giro: dataGetter = async (settings, past) => {
       winnerScope: "event",
       seasonID: `giro-${year}`,
       update_points_after_game_end: true,
+      blockUnavailablePurchases: true,
     },
   ];
 };

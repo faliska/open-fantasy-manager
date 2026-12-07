@@ -166,6 +166,7 @@ async function updateLockedData(
     ClubsData[],
     {
       update_points_after_game_end?: boolean;
+      blockUnavailablePurchases?: boolean;
       rosterSlots?: { key: string; label: string }[];
       predictionType?: string;
       winnerScope?: string;
@@ -204,6 +205,20 @@ async function updateLockedData(
     clubsFromPlugin,
     run_settings,
   ] = pluginResult;
+  const blockUnavailablePurchases =
+    run_settings?.blockUnavailablePurchases === true;
+  await db
+    .insertInto("data")
+    .values({
+      value1: `blockUnavailablePurchases${league}`,
+      value2: String(blockUnavailablePurchases),
+    })
+    .onConflict((oc) =>
+      oc
+        .column("value1")
+        .doUpdateSet({ value2: String(blockUnavailablePurchases) }),
+    )
+    .execute();
   const declaredSlots: unknown = run_settings?.rosterSlots;
   const snapshotSlots =
     declaredSlots === undefined
@@ -741,6 +756,14 @@ async function updateLockedData(
             .where("league", "=", league)
             .execute();
         }
+      }
+      if (clubDone && blockUnavailablePurchases && val.forecast === "m") {
+        await db
+          .updateTable("players")
+          .set({ forecast: "m" })
+          .where("uid", "=", val.uid)
+          .where("league", "=", league)
+          .execute();
       }
 
       // Updates if transfer market is open

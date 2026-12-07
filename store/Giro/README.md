@@ -44,8 +44,14 @@ To list the current rider slugs and names from the official site:
 npx ts-node --project=tsconfig2.json -e "import {fetchRiders} from './store/Giro/official'; fetchRiders().then(r => console.log(JSON.stringify(r, null, 2)))"
 ```
 
-The plugin uses a fixed cost of 1,000,000 per rider and does not infer withdrawals
-or current availability from the startlist. Forecasts are therefore unknown.
+The plugin uses a fixed cost of 1,000,000 per rider. After a validated stage
+result, riders explicitly listed in the official stage withdrawal section are
+marked unavailable for subsequent stages. No withdrawal is inferred from a
+missing classification entry or section. Other forecasts remain unknown.
+New bids and bid increases on unavailable riders are blocked, but existing
+offers and squad ownership are retained, and owners may still offer them for
+sale. The withdrawal section may be delayed or corrected after the plugin has
+advanced; those changes are not currently applied automatically.
 League administrators configure formation rules during league creation.
 
 ## Stage and scoring
