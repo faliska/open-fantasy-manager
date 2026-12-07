@@ -56,7 +56,7 @@ describe("Giro integration with matchdays", () => {
   const otherLeague = "giro-isolation-test";
   const user = 199971;
   const start = Date.UTC(2026, 4, 1) / 1000;
-  const riders = Array.from({ length: 10 }, (_, index) => ({
+  const riders = Array.from({ length: 11 }, (_, index) => ({
     id: `integration-rider-${index + 1}`,
     name: `Rider ${index + 1}`,
   }));
@@ -120,6 +120,7 @@ describe("Giro integration with matchdays", () => {
       "seasonID",
       "predictionType",
       "winnerScope",
+      "blockUnavailablePurchases",
     ]) {
       await db
         .deleteFrom("data")
@@ -137,11 +138,12 @@ describe("Giro integration with matchdays", () => {
       .mockResolvedValue({ user: { id: user } } as never);
     jest.mocked(fetchCalendar).mockResolvedValue(stages);
     jest.mocked(fetchRiders).mockResolvedValue(riders);
-    jest
-      .mocked(fetchPlacings)
-      .mockResolvedValue(
-        riders.map((rider, index) => ({ ...rider, rank: index + 1 })),
-      );
+    jest.mocked(fetchPlacings).mockResolvedValue({
+      placings: riders
+        .slice(0, 10)
+        .map((rider, index) => ({ ...rider, rank: index + 1 })),
+      withdrawals: [riders[10].id],
+    });
     await db
       .insertInto("plugins")
       .values({
@@ -301,6 +303,15 @@ describe("Giro integration with matchdays", () => {
       .execute();
     clock.mockReturnValue((start + 20 * 3600 + 30) * 1000);
     await updateData(url);
+    const retiredUid = `giro-${riders[10].id}`;
+    expect(
+      await db
+        .selectFrom("players")
+        .select("forecast")
+        .where("uid", "=", retiredUid)
+        .where("league", "=", league)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ forecast: "m" });
     const club = await db
       .selectFrom("clubs")
       .selectAll()
@@ -353,6 +364,80 @@ describe("Giro integration with matchdays", () => {
       .where("club", "=", uid)
       .executeTakeFirstOrThrow();
     expect(current.gameStart).toBe(stages[1].start);
+    const blockedPurchase = {
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn().mockReturnThis(),
+    };
+    const offerRequest = {
+      method: "POST",
+      query: { league: String(leagueID) },
+      body: { playeruid: retiredUid, amount: 1000000 },
+    } as unknown as NextApiRequest;
+    await transferHandler(
+      offerRequest,
+      blockedPurchase as unknown as NextApiResponse,
+    );
+    expect(blockedPurchase.status).toHaveBeenCalledWith(400);
+    expect(blockedPurchase.end).toHaveBeenCalledWith(
+      "Unavailable players cannot be purchased",
+    );
+    const pending = {
+      leagueID,
+      seller: 0,
+      buyer: user,
+      playeruid: retiredUid,
+      value: 1000000,
+      max: 1000000,
+    };
+    await db.insertInto("transfers").values(pending).execute();
+    await transferHandler(
+      offerRequest,
+      blockedPurchase as unknown as NextApiResponse,
+    );
+    expect(
+      await db
+        .selectFrom("transfers")
+        .select(["value", "max"])
+        .where("leagueID", "=", leagueID)
+        .where("playeruid", "=", retiredUid)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ value: 1000000, max: 1000000 });
+    await db
+      .deleteFrom("transfers")
+      .where("leagueID", "=", leagueID)
+      .where("playeruid", "=", retiredUid)
+      .execute();
+    await db
+      .updateTable("data")
+      .set({ value2: "false" })
+      .where("value1", "=", `blockUnavailablePurchases${league}`)
+      .execute();
+    const unrestricted = {
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn().mockReturnThis(),
+    };
+    await transferHandler(
+      offerRequest,
+      unrestricted as unknown as NextApiResponse,
+    );
+    expect(unrestricted.status).toHaveBeenCalledWith(200);
+    const cancel = {
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn().mockReturnThis(),
+    };
+    await transferHandler(
+      {
+        ...offerRequest,
+        body: { playeruid: retiredUid, amount: 0 },
+      } as NextApiRequest,
+      cancel as unknown as NextApiResponse,
+    );
+    expect(cancel.status).toHaveBeenCalledWith(200);
+    await db
+      .updateTable("data")
+      .set({ value2: "true" })
+      .where("value1", "=", `blockUnavailablePurchases${league}`)
+      .execute();
     expect(
       await db
         .selectFrom("predictions")
@@ -396,12 +481,15 @@ describe("Giro integration with matchdays", () => {
       .execute();
     clock.mockReturnValue((stages[1].start + 60) * 1000);
     await updateData(url);
-    jest.mocked(fetchPlacings).mockResolvedValue(
-      [riders[1], riders[0], ...riders.slice(2)].map((rider, index) => ({
-        ...rider,
-        rank: index + 1,
-      })),
-    );
+    jest.mocked(fetchPlacings).mockResolvedValue({
+      placings: [riders[1], riders[0], ...riders.slice(2, 10)].map(
+        (rider, index) => ({
+          ...rider,
+          rank: index + 1,
+        }),
+      ),
+      withdrawals: [],
+    });
     clock.mockReturnValue((stages[1].start + 20 * 3600) * 1000);
     await updateData(url);
     expect(
@@ -412,5 +500,47 @@ describe("Giro integration with matchdays", () => {
         .where("user", "=", user)
         .executeTakeFirstOrThrow(),
     ).toEqual({ fantasyPoints: 43, predictionPoints: 10 });
+
+    await db
+      .updateTable("data")
+      .set({ value2: "true" })
+      .where("value1", "=", `transferOpen${league}`)
+      .execute();
+    await db
+      .updateTable("leagueSettings")
+      .set({ transfers: 100 })
+      .where("leagueID", "=", leagueID)
+      .execute();
+    await db
+      .insertInto("squad")
+      .values({
+        leagueID,
+        user,
+        playeruid: retiredUid,
+        position: "bench",
+        starred: 0,
+      })
+      .execute();
+    const sale = {
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn().mockReturnThis(),
+    };
+    await transferHandler(
+      {
+        ...offerRequest,
+        body: { playeruid: retiredUid, amount: -1000000 },
+      } as NextApiRequest,
+      sale as unknown as NextApiResponse,
+    );
+    expect(sale.status).toHaveBeenCalledWith(200);
+    expect(
+      await db
+        .selectFrom("squad")
+        .select("playeruid")
+        .where("leagueID", "=", leagueID)
+        .where("user", "=", user)
+        .where("playeruid", "=", retiredUid)
+        .executeTakeFirst(),
+    ).toEqual({ playeruid: retiredUid });
   });
 });

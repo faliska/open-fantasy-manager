@@ -178,6 +178,22 @@ export default async function handler(
           emptySquad || (await transferCount) < leagueSettings.transfers;
         // Checks if this was a purchase
         if (amount > 0) {
+          if (player.forecast === "m") {
+            const blockUnavailable = await db
+              .selectFrom("data")
+              .select("value1")
+              .where(
+                "value1",
+                "=",
+                `blockUnavailablePurchases${leagueSettings.league}`,
+              )
+              .where("value2", "=", "true")
+              .executeTakeFirst();
+            if (blockUnavailable) {
+              res.status(400).end("Unavailable players cannot be purchased");
+              break;
+            }
+          }
           // Checks if the player is already owned by the user
           if (
             (await db
