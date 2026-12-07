@@ -44,6 +44,7 @@ import { useRouter } from "next/router";
 import Link from "#components/Link";
 import { MUIThemeCodetoJSONString } from "#components/theme";
 import { sql } from "kysely";
+import GiroRolesEditor from "../components/GiroRolesEditor";
 interface settingsType {
   name: string;
   shortName: string;
@@ -253,23 +254,50 @@ function LeaguePlugin({ data, store, version }: LeaguePluginProps) {
           {store !== "error" &&
             /* Creates a form with all the inputs needed for this plugin*/
             store.input &&
-            store.input.map((input) => {
-              return (
-                <TextField
-                  key={input.name}
-                  label={input.name}
-                  helperText={input.description}
-                  value={
-                    Object.keys(settings).includes(input.name)
-                      ? settings[input.name]
-                      : ""
-                  }
-                  onChange={(e) => {
-                    changeSettings(e.target.value, input.name);
-                  }}
-                ></TextField>
-              );
-            })}
+            store.input
+              .filter(
+                (input) =>
+                  store.id !== "Giro" ||
+                  !["year", "wikidataRace", "roles"].includes(input.name),
+              )
+              .map((input) => {
+                return (
+                  <TextField
+                    key={input.name}
+                    label={input.name}
+                    helperText={input.description}
+                    value={
+                      Object.keys(settings).includes(input.name)
+                        ? settings[input.name]
+                        : ""
+                    }
+                    onChange={(e) => {
+                      changeSettings(e.target.value, input.name);
+                    }}
+                  ></TextField>
+                );
+              })}
+          {store !== "error" && store.id === "Giro" && (
+            <>
+              <TextField
+                label="Giro year"
+                value={settings.year ?? ""}
+                onChange={(event) => changeSettings(event.target.value, "year")}
+              />
+              <TextField
+                label="Wikidata race ID"
+                value={settings.wikidataRace ?? ""}
+                onChange={(event) =>
+                  changeSettings(event.target.value, "wikidataRace")
+                }
+              />
+              <GiroRolesEditor
+                year={settings.year ?? ""}
+                value={settings.roles ?? ""}
+                onChange={(value) => changeSettings(value, "roles")}
+              />
+            </>
+          )}
           <Button variant="outlined" color="success" onClick={save}>
             Save
           </Button>

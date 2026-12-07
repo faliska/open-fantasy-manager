@@ -130,7 +130,7 @@ export async function migrateDefaultPlugins(
         })
         .where("url", "=", oldUrl)
         .executeTakeFirst();
-      if (result.numUpdatedRows !== 1n)
+      if (result.numUpdatedRows !== BigInt(1))
         throw new Error("Plugin record changed during migration");
       installedDir = undefined;
       skipped.delete(newUrl);
