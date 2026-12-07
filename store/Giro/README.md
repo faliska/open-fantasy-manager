@@ -52,14 +52,18 @@ League administrators configure formation rules during league creation.
 
 The market and predictions close at 00:00 UTC on the stage date. At or after
 20:00 UTC, the plugin accepts the official order only if it includes at least
-75% of the listed riders and has ten unique, ordered finishers from the
-startlist. This is a conservative heuristic, not a guarantee of official
-finality. Points for positions 1–10 are 25, 18, 15, 12, 10, 8, 6, 4, 2, 1;
+75% of the listed riders. Every classification row must be ordered, unique
+and match a rider on the startlist; the first ten are scored. This is a
+conservative heuristic, not a guarantee of official finality. Points for
+positions 1–10 are 25, 18, 15, 12, 10, 8, 6, 4, 2, 1;
 other participants receive zero. Stage-winner predictions use the same result.
 
 The next market opens only after the previous result has been stored and scored.
 Missing or inconsistent source data blocks updates rather than inventing a
-result. If the server misses the next stage's deadline, automatic progression
+result. Source requests reject redirects and non-HTML responses; if the site
+changes its URL or page structure, the plugin requires an update. The
+classification calendar must match the configured year before the team pages
+are requested. If the server misses the next stage's deadline, automatic progression
 stops and requires manual recovery; retrospective corrections after a stage has
 been archived are not applied automatically. Race-edition rollover also requires
 manual intervention. Calendar and startlist data are cached for one hour.

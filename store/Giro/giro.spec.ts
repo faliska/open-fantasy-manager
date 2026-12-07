@@ -90,16 +90,82 @@ describe("Giro official source parsers", () => {
         `<div class="line-table"><span class="position">${i + 1}</span><a href="/en/atleti/rider-${i + 1}/"><span class="name">Rider</span><span class="surname">${i + 1}</span></a></div>`,
     ).join("");
     const html = `<div class="stage-item is-active" data-stage="1"></div><div data-category="tab-classifica-ORARR">${rows}</div>`;
-    expect(parsePlacings(html, 10, 1)).toHaveLength(10);
-    expect(() => parsePlacings(html, 10, 2)).toThrow();
-    expect(() => parsePlacings(html, 13, 1)).toThrow();
+    const ids = new Set(Array.from({ length: 12 }, (_, i) => `rider-${i + 1}`));
+    expect(parsePlacings(html, 10, 1, ids)).toHaveLength(10);
+    expect(() => parsePlacings(html, 10, 2, ids)).toThrow();
+    expect(() => parsePlacings(html, 13, 1, ids)).toThrow();
     expect(() =>
       parsePlacings(
         html.replace('class="position">2', 'class="position">3'),
         10,
         1,
+        ids,
       ),
     ).toThrow();
+    expect(() =>
+      parsePlacings(
+        html.replace("/atleti/rider-11/", "/atleti/rider-1/"),
+        10,
+        1,
+        ids,
+      ),
+    ).toThrow();
+    expect(() =>
+      parsePlacings(
+        html.replace("/atleti/rider-12/", "/atleti/unknown/"),
+        10,
+        1,
+        ids,
+      ),
+    ).toThrow();
+    expect(() =>
+      parsePlacings(
+        html.replace('class="position">12', 'class="position">99'),
+        10,
+        1,
+        ids,
+      ),
+    ).toThrow();
+    expect(() =>
+      parsePlacings(
+        `${html}<div data-category="tab-classifica-ORARR"></div>`,
+        10,
+        1,
+        ids,
+      ),
+    ).toThrow();
+  });
+
+  it("rejects unavailable or non-HTML pages and does not follow redirects", async () => {
+    const actual =
+      jest.requireActual<typeof import("./official")>("./official");
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(
+        new Response(calendar, { headers: { "content-type": "text/html" } }),
+      )
+      .mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response("{}", { headers: { "content-type": "application/json" } }),
+      )
+      .mockRejectedValueOnce(new Error("network unavailable"));
+    try {
+      expect(await actual.fetchCalendar(2026)).toHaveLength(21);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          redirect: "error",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      await expect(actual.fetchCalendar(2026)).rejects.toThrow("503");
+      await expect(actual.fetchCalendar(2026)).rejects.toThrow("content type");
+      await expect(actual.fetchCalendar(2026)).rejects.toThrow(
+        "network unavailable",
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 
@@ -235,7 +301,12 @@ describe("Giro stage progression", () => {
       25, 18, 15,
     ]);
     expect(clubs[0].teamScore).toBe(25);
-    expect(fetchPlacings).toHaveBeenCalledWith(1, 2026, 8);
+    expect(fetchPlacings).toHaveBeenCalledWith(
+      1,
+      2026,
+      8,
+      new Set(riders.map((rider) => rider.id)),
+    );
     expect(compareWikidata).toHaveBeenCalledTimes(1);
     const [nextOpen, , nextPlayers, nextClubs] = await Giro(
       settings,
@@ -265,5 +336,16 @@ describe("Giro stage progression", () => {
     await expect(
       Giro(settings, context(completed, previous, false)),
     ).rejects.toThrow("missed the next stage");
+  });
+
+  it("does not request the startlist when the calendar edition is invalid", async () => {
+    jest.mocked(fetchRiders).mockClear();
+    jest
+      .mocked(fetchCalendar)
+      .mockRejectedValueOnce(new Error("wrong edition"));
+    await expect(
+      Giro({ ...settings, year: "2027" }, context()),
+    ).rejects.toThrow("wrong edition");
+    expect(fetchRiders).not.toHaveBeenCalled();
   });
 });

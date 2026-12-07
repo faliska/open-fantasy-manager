@@ -29,10 +29,8 @@ const giro: dataGetter = async (settings, past) => {
     throw new Error("Giro: configure rider roles as a JSON object");
   }
   if (!cached || cached.year !== year || cached.until <= Date.now() / 1000) {
-    const [stages, riders] = await Promise.all([
-      fetchCalendar(year),
-      fetchRiders(),
-    ]);
+    const stages = await fetchCalendar(year);
+    const riders = await fetchRiders();
     cached = {
       year,
       until: Math.floor(Date.now() / 1000) + 3600,
@@ -60,6 +58,7 @@ const giro: dataGetter = async (settings, past) => {
       stage.number,
       year,
       Math.ceil(riders.length * 0.75),
+      new Set(riders.map((rider) => rider.id)),
     );
     if (
       results.some((result) => !riders.some((rider) => rider.id === result.id))
