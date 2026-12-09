@@ -17,6 +17,7 @@ import {
   Select,
   MenuItem,
   InputLabel,
+  Alert,
 } from "@mui/material";
 import { NotifyContext, TranslateContext } from "../Modules/context";
 import {
@@ -28,24 +29,57 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "#/pages/api/auth/[...nextauth]";
 import db from "#/Modules/database";
 import { getData } from "./api/theme";
+import { isFootballSlots, validFormationRules } from "../Modules/rosterSlots";
+import type { FormationRules } from "../Modules/rosterSlots";
+import { getLeagueTypeOptions } from "../Modules/leagueTypeOptions";
+import type { LeagueTypeOption } from "../Modules/leagueTypeOptions";
+import FormationRulesFields, {
+  initialFormationRules,
+} from "../components/FormationRulesFields";
 interface MakeLeagueProps {
   getLeagueData: () => Promise<void>;
-  leagues: string[];
+  leagues: LeagueTypeOption[];
 }
 // Used to create a new League
 function MakeLeague({ getLeagueData, leagues }: MakeLeagueProps) {
   const t = useContext(TranslateContext);
   const notify = useContext(NotifyContext);
-  const [leagueType, setLeagueType] = useState<string>(leagues[0]);
+  const [options, setOptions] = useState(leagues);
+  const [leagueType, setLeagueType] = useState<string>(leagues[0]?.name ?? "");
+  const [draft, setDraft] = useState<{
+    key: string;
+    rules: FormationRules;
+  } | null>(null);
   const [leagueName, setLeagueName] = useState("");
   const [startingMoney, setStartingMoney] = useState(150);
-  if (leagues.length === 0) {
+  const [saving, setSaving] = useState(false);
+  if (options.length === 0) {
     return (
       <>
         <h2>{t("Create League")}</h2>
         <Link href="/error/no-league">{t("No league types exist. ")}</Link>
       </>
     );
+  }
+  const option = options.find((entry) => entry.name === leagueType);
+  const slots = option?.rosterSlots ?? null;
+  const custom = !!slots && !isFootballSlots(slots);
+  const draftKey = JSON.stringify([leagueType, slots?.map((slot) => slot.key)]);
+  const rules =
+    slots &&
+    (draft?.key === draftKey ? draft.rules : initialFormationRules(slots));
+  async function refreshOptions() {
+    try {
+      const response = await fetch("/api/league/options");
+      if (!response.ok) throw new Error();
+      const next: LeagueTypeOption[] = await response.json();
+      setOptions(next);
+      if (!next.some((entry) => entry.name === leagueType)) {
+        setLeagueType(next[0]?.name ?? "");
+      }
+    } catch {
+      notify(t("An unknown error happened"), "error");
+    }
   }
   return (
     <>
@@ -88,31 +122,56 @@ function MakeLeague({ getLeagueData, leagues }: MakeLeagueProps) {
         onChange={(val) => setLeagueType(val.target.value)}
         id="leagueType"
       >
-        {leagues.map((val) => (
-          <MenuItem key={val} value={val}>
-            {t(val)}
+        {options.map((val) => (
+          <MenuItem key={val.name} value={val.name}>
+            {t(val.name)}
           </MenuItem>
         ))}
       </Select>
+      <Button onClick={() => void refreshOptions()}>
+        {t("Refresh plugin data")}
+      </Button>
       <br></br>
+      {!slots && <Alert severity="info">{t("Plugin data is not ready")}</Alert>}
+      {custom && slots && rules && (
+        <>
+          <h3>{t("Formation rules")}</h3>
+          <FormationRulesFields
+            slots={slots}
+            rules={rules}
+            onChange={(next) => setDraft({ key: draftKey, rules: next })}
+          />
+        </>
+      )}
       <Button
         variant="contained"
+        disabled={
+          saving ||
+          !slots ||
+          (custom && (!rules || !validFormationRules(rules, slots)))
+        }
         onClick={async () => {
+          setSaving(true);
           notify(t("Saving"));
-          // Used to create a league
-          const response = await fetch("/api/league", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              name: leagueName,
-              startMoney: startingMoney * 1000000,
-              leagueType,
-            }),
-          });
-          notify(t(await response.text()), response.ok ? "success" : "error");
-          getLeagueData();
+          try {
+            const response = await fetch("/api/league", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: leagueName,
+                startMoney: startingMoney * 1000000,
+                leagueType,
+                ...(custom ? { formationRules: rules } : {}),
+              }),
+            });
+            notify(t(await response.text()), response.ok ? "success" : "error");
+            if (response.ok) await getLeagueData();
+            else await refreshOptions();
+          } catch {
+            notify(t("An unknown error happened"), "error");
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         {t("Create League")}
@@ -223,7 +282,7 @@ function LeaveLeague({
   );
 }
 interface LeaguesProps {
-  leagues: string[];
+  leagues: LeagueTypeOption[];
 }
 // Used to list all the leagues you are part of and to add a league
 function Leagues({ leagues }: LeaguesProps) {
@@ -379,12 +438,7 @@ export const getServerSideProps: GetServerSideProps = async (
   ctx: GetServerSidePropsContext,
 ) => {
   const session = await getServerSession(ctx.req, ctx.res, authOptions);
-  const leagues = await db
-    .selectFrom("plugins")
-    .select("name")
-    .where("enabled", "=", 1)
-    .execute()
-    .then((e) => e.map((e) => e.name));
+  const leagues = await getLeagueTypeOptions(db);
   if (session) {
     return {
       props: {

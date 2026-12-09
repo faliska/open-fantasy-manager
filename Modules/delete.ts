@@ -29,6 +29,11 @@ export async function leaveLeague(league: number, user: number): Promise<void> {
     .where("user", "=", user)
     .execute();
   await db
+    .deleteFrom("rankingPredictions")
+    .where("leagueID", "=", league)
+    .where("user", "=", user)
+    .execute();
+  await db
     .deleteFrom("historicalTransfers")
     .where("leagueID", "=", league)
     .where((eb) =>

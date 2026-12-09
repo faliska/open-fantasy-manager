@@ -6,24 +6,25 @@ The self-managed store is published from the `stable` branch of
 The Bundesliga, EPL and WorldCup2026 manifests in this branch are prepared to
 download their files from that location.
 
-The transition is not complete: `scripts/startup.ts` still fetches the
-third-party default store. Existing installations therefore continue to use
-their current plugin URLs and settings.
+Startup fetches the self-managed catalog, falling back to the bundled catalog
+if it is unavailable. The test environment continues to use its testing
+plugin.
 
-## Publishing and transition
+## Existing installations
 
-1. Publish the plugin source files and prepared manifests to `stable` before
-   adding their manifest URLs to the self-managed default store. Check that
-   every published manifest and every file it references can be downloaded.
-2. Publish the self-managed `default_store.json` on `stable` and verify it and
-   all its references. Publish Eurovision only after its files are available on
-   `stable`, its manifest points to them, and all URLs have been verified.
-3. Implement and test the startup transition separately. Plugin records are
-   identified by URL, so simply adding new URLs would create duplicate records
-   rather than preserve an existing plugin's settings and enabled state.
-   Handle existing third-party installations and new installations explicitly,
-   including unavailable stores, failed downloads, installation and upgrades.
-4. Only then change the startup default to the verified self-managed store.
+Startup migrates the three original default plugin URLs after successfully
+downloading their self-managed replacements. Settings and enabled state are
+preserved. If a download fails, a conflicting new record already exists, or
+the replacement is incompatible or older, the original record is left in
+place and no duplicate is added. Resolve conflicts in the admin panel before
+retrying. Custom plugin URLs are not changed.
+
+## Publishing
+
+Publish plugin files and their manifests to `stable` before adding the manifests
+to the default store. Verify every published URL. Publish Eurovision only after
+its files are available on `stable`, its manifest points to them, and all URLs
+have been verified.
 
 When updating a published plugin, keep its manifest and files together on
 `stable` and increment the plugin's manifest version when its files change:

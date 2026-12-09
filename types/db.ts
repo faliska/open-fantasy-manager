@@ -34,10 +34,11 @@ export interface Clubs {
   fullName: string | null;
   gameEnd: number;
   gameStart: number;
-  home: number;
+  home: number | null;
   league: string;
   opponent: string | null;
   opponentScore: number | null;
+  seasonID: string | null;
   teamScore: number | null;
 }
 
@@ -64,9 +65,10 @@ export interface FutureClubs {
   club: string;
   fullName: string | null;
   gameStart: number;
-  home: number;
+  home: number | null;
   league: string;
-  opponent: string;
+  opponent: string | null;
+  seasonID: string | null;
 }
 
 export interface FuturePredictions {
@@ -84,10 +86,11 @@ export interface HistoricalClubs {
   exists: Generated<number>;
   fullName: string | null;
   gameStart: number;
-  home: number;
+  home: number | null;
   league: string;
   opponent: string | null;
   opponentScore: number | null;
+  seasonID: string | null;
   teamScore: number | null;
   time: number;
 }
@@ -113,6 +116,7 @@ export interface HistoricalPlayers {
 export interface HistoricalPredictions {
   away: number | null;
   club: string;
+  gameStart: Generated<number>;
   home: number | null;
   league: string;
   leagueID: number;
@@ -148,6 +152,7 @@ export interface LeagueSettings {
   archived: Generated<number>;
   duplicatePlayers: Generated<number>;
   fantasyEnabled: Generated<number>;
+  formationRules: string | null;
   inactiveDays: Generated<number>;
   league: string;
   leagueID: Generated<number>;
@@ -156,11 +161,20 @@ export interface LeagueSettings {
   predictDifference: Generated<number>;
   predictExact: Generated<number>;
   predictionsEnabled: Generated<number>;
+  predictionType: Generated<string>;
   predictWinner: Generated<number>;
+  rankingLocked: Generated<number>;
+  rankingPoints: Generated<number>;
+  rankingScope: Generated<string>;
+  rankingSize: Generated<number>;
+  rosterSlots: Generated<string>;
+  seasonID: string | null;
   starredPercentage: Generated<number>;
   startMoney: Generated<number>;
   top11: Generated<number>;
   transfers: Generated<number>;
+  winnerDeadline: Generated<string>;
+  winnerScope: Generated<string>;
 }
 
 export interface LeagueUsers {
@@ -225,9 +239,19 @@ export interface Points {
 export interface Predictions {
   away: number | null;
   club: string;
+  gameStart: Generated<number>;
   home: number | null;
   league: string;
   leagueID: number;
+  user: number;
+}
+
+export interface RankingPredictions {
+  gameStart: number;
+  leagueID: number;
+  outcome: string;
+  scope: string;
+  seasonID: string;
   user: number;
 }
 
@@ -286,6 +310,7 @@ export interface DB {
   plugins: Plugins;
   points: Points;
   predictions: Predictions;
+  rankingPredictions: RankingPredictions;
   squad: Squad;
   transfers: Transfers;
   users: Users;

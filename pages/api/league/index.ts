@@ -1,7 +1,12 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import db from "../../../Modules/database";
 import { getServerSession } from "next-auth";
-import { authOptions } from "#/pages/api/auth/[...nextauth]";
+import { authOptions } from "../auth/[...nextauth]";
+import {
+  isFootballSlots,
+  validFormationRules,
+} from "../../../Modules/rosterSlots";
+import { getLeagueTypeOption } from "../../../Modules/leagueTypeOptions";
 
 export default async function handler(
   req: NextApiRequest,
@@ -14,82 +19,118 @@ export default async function handler(
       case "POST":
         // Generates the next id
         const id = Math.floor(Math.random() * 2 ** 35);
-        // Makes sure that the id is not taken
-        const idUsed =
-          (await db
-            .selectFrom("leagueSettings")
-            .select("leagueID")
-            .where("leagueID", "=", id)
-            .executeTakeFirst()) !== undefined;
-        if (idUsed) {
-          res.status(500).end("Failed to create league");
-          break;
-        }
         const leagueType = req.body.leagueType;
-        if (
-          (await db
-            .selectFrom("plugins")
-            .select("url")
-            .where("name", "=", leagueType)
-            .where("enabled", "=", 1)
-            .executeTakeFirst()) === undefined
-        ) {
-          res.status(404).end("Invalid league type given");
-          break;
-        }
         if (req.body.name == "") {
           res.status(500).end("Invalid league name given");
           break;
         }
-        const startMoney = parseInt(req.body.startMoney);
-        const settings: {
-          leagueName: string;
-          leagueID: number;
-          league: string;
-          startMoney?: number;
-        } = {
-          leagueName: req.body.name,
-          leagueID: id,
-          league: leagueType,
-        };
-        if (startMoney > 0) {
-          settings.startMoney = startMoney;
+        if (typeof leagueType !== "string" || !leagueType) {
+          res.status(404).end("Invalid league type given");
+          break;
         }
-        await db.insertInto("leagueSettings").values(settings).execute();
-        await db
-          .insertInto("leagueUsers")
-          .values({
-            leagueID: id,
-            user: session.user.id,
-            admin: 1,
-            money: await db
+        const result = await db.transaction().execute(async (trx) => {
+          if (
+            await trx
               .selectFrom("leagueSettings")
-              .select("startMoney")
+              .select("leagueID")
               .where("leagueID", "=", id)
               .executeTakeFirst()
-              .then((e) => (e ? e.startMoney : 0)),
-          })
-          .execute();
-        // Checks if the game is in a transfer period and if yes it starts the first matchday automatically
-        const transferClosed =
-          (await db
-            .selectFrom("data")
-            .where("value1", "=", "transferOpen" + leagueType)
-            .where("value2", "=", "true")
-            .select("value2")
-            .executeTakeFirst()) === undefined;
-        if (transferClosed) {
-          await db
-            .insertInto("points")
+          ) {
+            return { status: 500, message: "Failed to create league" };
+          }
+          const option = await getLeagueTypeOption(trx, leagueType);
+          if (!option)
+            return { status: 404, message: "Invalid league type given" };
+          if (!option.rosterSlots)
+            return { status: 409, message: "Plugin data is not ready" };
+          const rawRules: unknown = req.body.formationRules;
+          if (
+            (!isFootballSlots(option.rosterSlots) || rawRules !== undefined) &&
+            !validFormationRules(rawRules, option.rosterSlots)
+          ) {
+            return { status: 400, message: "Invalid formation rules" };
+          }
+          const rules = validFormationRules(rawRules, option.rosterSlots)
+            ? rawRules
+            : null;
+          const startMoney = parseInt(req.body.startMoney);
+          const settings: {
+            leagueName: string;
+            leagueID: number;
+            league: string;
+            startMoney?: number;
+            rosterSlots: string;
+            formationRules?: string;
+            predictionType?: string;
+            winnerScope?: string;
+            seasonID?: string;
+          } = {
+            leagueName: req.body.name,
+            leagueID: id,
+            league: leagueType,
+            rosterSlots: JSON.stringify(option.rosterSlots),
+          };
+          if (rules) settings.formationRules = JSON.stringify(rules);
+          if (startMoney > 0) {
+            settings.startMoney = startMoney;
+          }
+          // Seed the plugin-declared roster, prediction, and season settings so
+          // new leagues use the correct competition shape immediately.
+          for (const key of [
+            "predictionType",
+            "winnerScope",
+            "seasonID",
+          ] as const) {
+            const stored = await trx
+              .selectFrom("data")
+              .select("value2")
+              .where("value1", "=", `${key}${leagueType}`)
+              .executeTakeFirst();
+            if (stored) {
+              settings[key] = stored.value2;
+            }
+          }
+          await trx.insertInto("leagueSettings").values(settings).execute();
+          await trx
+            .insertInto("leagueUsers")
             .values({
               leagueID: id,
               user: session.user.id,
-              money: 0,
-              matchday: 1,
+              admin: 1,
+              formation: rules
+                ? JSON.stringify(rules.defaultFormation)
+                : JSON.stringify({ gk: 1, def: 4, mid: 4, att: 2 }),
+              money: await trx
+                .selectFrom("leagueSettings")
+                .select("startMoney")
+                .where("leagueID", "=", id)
+                .executeTakeFirst()
+                .then((e) => (e ? e.startMoney : 0)),
             })
             .execute();
-        }
-        res.status(200).end("Created League");
+          // Checks if the game is in a transfer period and if yes it starts the first matchday automatically
+          const transferClosed =
+            (await trx
+              .selectFrom("data")
+              .where("value1", "=", "transferOpen" + leagueType)
+              .where("value2", "=", "true")
+              .select("value2")
+              .executeTakeFirst()) === undefined;
+          if (transferClosed) {
+            await trx
+              .insertInto("points")
+              .values({
+                leagueID: id,
+                user: session.user.id,
+                money: 0,
+                matchday: 1,
+              })
+              .execute();
+          }
+          return { status: 200, message: "Created League" };
+        });
+        res.status(result.status).end(result.message);
+        if (result.status !== 200) break;
         console.log(
           `User ${session.user.id} created league with id ${id} and name ${req.body.name}`,
         );

@@ -1,9 +1,9 @@
 import db from "../../../../Modules/database";
-import { authOptions } from "#/pages/api/auth/[...nextauth]";
+import { authOptions } from "../../auth/[...nextauth]";
 import { getServerSession } from "next-auth";
 import { NextApiRequest, NextApiResponse } from "next";
-import { leaveLeague } from "#/Modules/delete";
-import { archive_league } from "#/Modules/archive";
+import { leaveLeague } from "../../../../Modules/delete";
+import { archive_league } from "../../../../Modules/archive";
 
 export default async function handler(
   req: NextApiRequest,
@@ -37,7 +37,8 @@ export default async function handler(
             .where("admin", "=", 1)
             .executeTakeFirst()) !== undefined
         ) {
-          if (Array.isArray(req.body.users)) {
+          const updateAdmins = async () => {
+            if (!Array.isArray(req.body.users)) return;
             // Updates all the users from admin to not admin
             await Promise.all(
               req.body.users.map((e: { user: number; admin: boolean }) =>
@@ -49,8 +50,34 @@ export default async function handler(
                   .execute(),
               ),
             );
-          }
+          };
           if (req.body.settings !== undefined) {
+            const winnerDeadline = req.body.settings.winnerDeadline;
+            const { rankingScope, rankingSize, rankingPoints } =
+              req.body.settings;
+            if (
+              winnerDeadline !== undefined &&
+              winnerDeadline !== "start" &&
+              winnerDeadline !== "unlimited"
+            ) {
+              res.status(400).end("Invalid winner prediction deadline");
+              break;
+            }
+            const hasRankingSettings =
+              rankingScope !== undefined ||
+              rankingSize !== undefined ||
+              rankingPoints !== undefined;
+            if (
+              hasRankingSettings &&
+              ((rankingScope !== "event" && rankingScope !== "overall") ||
+                !Number.isSafeInteger(rankingSize) ||
+                rankingSize < 1 ||
+                !Number.isSafeInteger(rankingPoints) ||
+                rankingPoints < 0)
+            ) {
+              res.status(400).end("Invalid ranking settings");
+              break;
+            }
             const settings = {
               leagueName: req.body.settings.leagueName,
               startMoney: parseInt(req.body.settings.startMoney),
@@ -65,6 +92,10 @@ export default async function handler(
               predictWinner: parseInt(req.body.settings.predictWinner),
               predictDifference: parseInt(req.body.settings.predictDifference),
               predictExact: parseInt(req.body.settings.predictExact),
+              ...(winnerDeadline !== undefined ? { winnerDeadline } : {}),
+              ...(hasRankingSettings
+                ? { rankingScope, rankingSize, rankingPoints }
+                : {}),
             };
             if (settings.startMoney < 10000) {
               res.status(400).end("Starting money too low");
@@ -81,11 +112,28 @@ export default async function handler(
             } else if (isNaN(settings.predictExact)) {
               res.status(400).end("Predict exact must be a number");
             } else {
-              await db
+              let update = db
                 .updateTable("leagueSettings")
                 .set(settings)
-                .where("leagueID", "=", league)
-                .execute();
+                .where("leagueID", "=", league);
+              if (hasRankingSettings) {
+                update = update.where((eb) =>
+                  eb.or([
+                    eb("rankingLocked", "=", 0),
+                    eb.and([
+                      eb("rankingScope", "=", rankingScope),
+                      eb("rankingSize", "=", rankingSize),
+                      eb("rankingPoints", "=", rankingPoints),
+                    ]),
+                  ]),
+                );
+              }
+              const result = await update.executeTakeFirst();
+              if (Number(result.numUpdatedRows) === 0) {
+                res.status(409).end("Ranking settings are locked");
+                break;
+              }
+              await updateAdmins();
               // Archives the league when told to do so
               if (req.body.settings.archive === true) {
                 console.log(`League ${league} was archived`);
@@ -93,6 +141,9 @@ export default async function handler(
               }
               res.status(200).end("Saved settings");
             }
+          } else {
+            await updateAdmins();
+            res.status(200).end("Saved settings");
           }
         } else {
           res.status(401).end("You are not admin of this league");

@@ -13,6 +13,8 @@ import {
   MenuItem,
   Select,
   Switch,
+  TextField,
+  Button,
   Typography,
 } from "@mui/material";
 import { getLeagueInfo, LeagueInfo } from "../api/squad/[league]";
@@ -20,7 +22,39 @@ import { NotifyContext, TranslateContext } from "../../Modules/context";
 import { getServerSession } from "next-auth";
 import { authOptions } from "#/pages/api/auth/[...nextauth]";
 import { GetServerSideProps } from "next";
+import {
+  BENCH_POSITION,
+  Formation,
+  isFootballSlots,
+  formationsEqual,
+  validFormation,
+} from "#Modules/rosterSlots";
 
+interface squadMember {
+  playeruid: string;
+  starred: boolean;
+  status: string;
+}
+// Buckets a league's players into one array per roster slot key, plus a
+// "bench" array, based on the league's configured roster slots instead of a
+// hard-coded att/mid/def/gk list.
+function groupSquadByPosition(
+  players: LeagueInfo["players"],
+  slotKeys: string[],
+): Record<string, squadMember[]> {
+  const grouped: Record<string, squadMember[]> = { [BENCH_POSITION]: [] };
+  for (const key of slotKeys) grouped[key] = [];
+  players.forEach((e) => {
+    if (grouped[e.position] !== undefined) {
+      grouped[e.position].push({
+        playeruid: e.playeruid,
+        starred: e.starred,
+        status: e.status,
+      });
+    }
+  });
+  return grouped;
+}
 export default function Home({
   league,
   leagueInfo,
@@ -35,44 +69,17 @@ export default function Home({
   const notify = useContext(NotifyContext);
   const t = useContext(TranslateContext);
   const [showSelling, setShowSelling] = useState(true);
-  interface squadMember {
-    playeruid: string;
-    starred: boolean;
-    status: string;
-  }
-  const [squad, setSquad] = useState<{
-    att: squadMember[];
-    mid: squadMember[];
-    def: squadMember[];
-    gk: squadMember[];
-    bench: squadMember[];
-  }>(() => {
-    // Turns the leagueInfo data into the data for the starting state
-    const players: {
-      att: squadMember[];
-      mid: squadMember[];
-      def: squadMember[];
-      gk: squadMember[];
-      bench: squadMember[];
-    } = { att: [], mid: [], def: [], gk: [], bench: [] };
-    leagueInfo.players.forEach((e) => {
-      if (
-        e.position === "att" ||
-        e.position === "mid" ||
-        e.position === "def" ||
-        e.position === "gk" ||
-        e.position === "bench"
-      ) {
-        players[e.position].push({
-          playeruid: e.playeruid,
-          starred: e.starred,
-          status: e.status,
-        });
-      }
-    });
-    return players;
-  });
+  const [rosterSlots, setRosterSlots] = useState(leagueInfo.rosterSlots);
+  const slotKeys = rosterSlots.map((slot) => slot.key);
+  const [squad, setSquad] = useState<Record<string, squadMember[]>>(() =>
+    groupSquadByPosition(leagueInfo.players, slotKeys),
+  );
   const [formation, setFormation] = useState(leagueInfo.formation);
+  const [draftFormation, setDraftFormation] = useState(leagueInfo.formation);
+  const [formationRules, setFormationRules] = useState(
+    leagueInfo.formationRules,
+  );
+  const [savingFormation, setSavingFormation] = useState(false);
   const [position_total, setPosition_total] = useState(
     leagueInfo.position_total,
   );
@@ -128,39 +135,25 @@ export default function Home({
       </>
     );
   }
-  const field = {
-    att: squad.att.length < formation[3],
-    mid: squad.mid.length < formation[2],
-    def: squad.def.length < formation[1],
-    gk: squad.gk.length < formation[0],
-  };
+  const field: Record<string, boolean> = Object.fromEntries(
+    slotKeys.map((key) => [
+      key,
+      (squad[key]?.length ?? 0) < (formation[key] ?? 0),
+    ]),
+  );
   function getSquad() {
     fetch(`/api/squad/${league}`).then(async (e) => {
       const val: LeagueInfo = await e.json();
-      const players: {
-        att: squadMember[];
-        mid: squadMember[];
-        def: squadMember[];
-        gk: squadMember[];
-        bench: squadMember[];
-      } = { att: [], mid: [], def: [], gk: [], bench: [] };
-      val.players.forEach((e) => {
-        if (
-          e.position === "att" ||
-          e.position === "mid" ||
-          e.position === "def" ||
-          e.position === "gk" ||
-          e.position === "bench"
-        ) {
-          players[e.position].push({
-            playeruid: e.playeruid,
-            starred: e.starred,
-            status: e.status,
-          });
-        }
-      });
+      setRosterSlots(val.rosterSlots);
       setFormation(val.formation);
-      setSquad(players);
+      setDraftFormation(val.formation);
+      setFormationRules(val.formationRules);
+      setSquad(
+        groupSquadByPosition(
+          val.players,
+          val.rosterSlots.map((slot) => slot.key),
+        ),
+      );
       setValidFormations(val.validFormations);
       setPosition_total(val.position_total);
     });
@@ -168,93 +161,35 @@ export default function Home({
   /**
    * This function checks if the formation can be changed to the new formation.
    *
-   * @param {number[]} newFormation - An array representing the new formation with the number of players in each position.
-   * @return {boolean} Returns true if the new formation is valid, false otherwise.
+   * @param {Formation} newFormation - A record of how many players are required in each roster slot.
+   * @return {boolean} Returns true if the new formation is invalid (not enough room for the current squad), false otherwise.
    */
-  function changeToFormation(newFormation: number[]): boolean {
-    const defenders = newFormation[1] - squad["def"].length;
-    const midfielders = newFormation[2] - squad["mid"].length;
-    const forwards = newFormation[3] - squad["att"].length;
-    return !(defenders >= 0) || !(midfielders >= 0) || !(forwards >= 0);
+  function changeToFormation(newFormation: Formation): boolean {
+    return slotKeys.some(
+      (key) => (newFormation[key] ?? 0) - (squad[key]?.length ?? 0) < 0,
+    );
   }
   const FieldPlayers = (
     <Box sx={{ width: { xs: "100%", lg: "50%" } }}>
-      <h2>{t("Attackers")}</h2>
-      {squad["att"].map(
-        (
-          e, // Used to get the players for the attack
-        ) => (
-          <Player
-            uid={e.playeruid}
-            key={e.playeruid}
-            league={league}
-            starred={e.starred}
-            update={getSquad}
-            status={e.status}
-            leagueType={leagueSettings.league}
-            field={undefined}
-            transferOpen={transferOpen}
-            hideButton={!transferOpen && leagueSettings.top11}
-          />
-        ),
-      )}
-      <h2>{t("Midfielders")}</h2>
-      {squad["mid"].map(
-        (
-          e, // Used to get the players for the mid
-        ) => (
-          <Player
-            uid={e.playeruid}
-            key={e.playeruid}
-            league={league}
-            starred={e.starred}
-            update={getSquad}
-            status={e.status}
-            leagueType={leagueSettings.league}
-            field={undefined}
-            transferOpen={transferOpen}
-            hideButton={!transferOpen && leagueSettings.top11}
-          />
-        ),
-      )}
-      <h2>{t("Defenders")}</h2>
-      {squad["def"].map(
-        (
-          e, // Used to get the players for the defense
-        ) => (
-          <Player
-            uid={e.playeruid}
-            key={e.playeruid}
-            league={league}
-            starred={e.starred}
-            update={getSquad}
-            status={e.status}
-            leagueType={leagueSettings.league}
-            field={undefined}
-            transferOpen={transferOpen}
-            hideButton={!transferOpen && leagueSettings.top11}
-          />
-        ),
-      )}
-      <h2>{t("Goalkeeper")}</h2>
-      {squad["gk"].map(
-        (
-          e, // Used to get the player for the goalkeeper
-        ) => (
-          <Player
-            uid={e.playeruid}
-            key={e.playeruid}
-            league={league}
-            update={getSquad}
-            status={e.status}
-            leagueType={leagueSettings.league}
-            field={undefined}
-            starred={undefined}
-            transferOpen={transferOpen}
-            hideButton={!transferOpen && leagueSettings.top11}
-          />
-        ),
-      )}
+      {rosterSlots.map((slot) => (
+        <Box key={slot.key}>
+          <h2>{t(slot.label)}</h2>
+          {(squad[slot.key] ?? []).map((e) => (
+            <Player
+              uid={e.playeruid}
+              key={e.playeruid}
+              league={league}
+              starred={e.starred}
+              update={getSquad}
+              status={e.status}
+              leagueType={leagueSettings.league}
+              field={undefined}
+              transferOpen={transferOpen}
+              hideButton={!transferOpen && leagueSettings.top11}
+            />
+          ))}
+        </Box>
+      ))}
     </Box>
   );
   const BenchPlayers = (
@@ -276,30 +211,28 @@ export default function Home({
             : t("Show Players that are being bought")
         }
       />
-      {squad["bench"]
-        .filter(
-          (e) => showSelling || e.status !== (transferOpen ? "sell" : "buy"),
-        )
-        .map(
-          (
-            e, // Used to get the players for the bench
-          ) => (
-            <Player
-              uid={e.playeruid}
-              key={e.playeruid}
-              field={field}
-              league={league}
-              update={getSquad}
-              status={e.status}
-              leagueType={leagueSettings.league}
-              starred={
-                !transferOpen && leagueSettings.top11 ? e.starred : undefined
-              }
-              transferOpen={transferOpen}
-              hideButton={!transferOpen && leagueSettings.top11}
-            />
-          ),
-        )}
+      {squad[BENCH_POSITION].filter(
+        (e) => showSelling || e.status !== (transferOpen ? "sell" : "buy"),
+      ).map(
+        (
+          e, // Used to get the players for the bench
+        ) => (
+          <Player
+            uid={e.playeruid}
+            key={e.playeruid}
+            field={field}
+            league={league}
+            update={getSquad}
+            status={e.status}
+            leagueType={leagueSettings.league}
+            starred={
+              !transferOpen && leagueSettings.top11 ? e.starred : undefined
+            }
+            transferOpen={transferOpen}
+            hideButton={!transferOpen && leagueSettings.top11}
+          />
+        ),
+      )}
     </Box>
   );
   return (
@@ -315,49 +248,123 @@ export default function Home({
       <h1>
         {t("Squad for {leagueName}", { leagueName: leagueSettings.leagueName })}
       </h1>
-      <InputLabel htmlFor="formation">{t("Formation")}</InputLabel>
-      <Select
-        onChange={(e) => {
-          // Used to change the formation
-          const newFormation = JSON.parse(e.target.value);
-          setFormation(newFormation);
-          notify("Saving");
-          fetch(`/api/squad/${league}`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              formation: newFormation,
-            }),
-          }).then(async (response) => {
-            notify(await response.text(), response.ok ? "success" : "error");
-          });
-        }}
-        value={JSON.stringify(formation)}
-        id="formation"
-      >
-        {validFormations.map((val) => (
-          <MenuItem
-            key={JSON.stringify(val)}
-            disabled={changeToFormation(val)}
-            value={JSON.stringify(val)}
+      {formationRules ? (
+        <Box>
+          <Typography>
+            {t("Formation")} ({t("Lineup total")}: {formationRules.total})
+          </Typography>
+          {rosterSlots.map((slot) => (
+            <TextField
+              key={slot.key}
+              type="number"
+              size="small"
+              label={t(slot.label)}
+              value={draftFormation[slot.key] ?? 0}
+              onChange={(event) =>
+                setDraftFormation({
+                  ...draftFormation,
+                  [slot.key]: Number(event.target.value),
+                })
+              }
+              helperText={`${formationRules.slots[slot.key].min} - ${formationRules.slots[slot.key].max}`}
+            />
+          ))}
+          <Button
+            disabled={
+              savingFormation ||
+              !validFormation(draftFormation, formationRules, rosterSlots) ||
+              changeToFormation(draftFormation) ||
+              (!transferOpen && !!leagueSettings.top11)
+            }
+            onClick={async () => {
+              setSavingFormation(true);
+              try {
+                const response = await fetch(`/api/squad/${league}`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ formation: draftFormation }),
+                });
+                notify(
+                  t(await response.text()),
+                  response.ok ? "success" : "error",
+                );
+                if (response.ok) getSquad();
+              } catch {
+                notify(t("An unknown error happened"), "error");
+              } finally {
+                setSavingFormation(false);
+              }
+            }}
           >
-            {val[1]}-{val[2]}-{val[3]}
-          </MenuItem>
-        ))}
-      </Select>
-      <Typography>
-        {t(
-          "You have {att} attacker(s), {mid} midfielder(s), {def} defender(s), and {gk} goalkeeper(s) in your squad. ",
-          {
-            att: position_total.att,
-            mid: position_total.mid,
-            def: position_total.def,
-            gk: position_total.gk,
-          },
-        )}
-      </Typography>
+            {t("Save formation")}
+          </Button>
+        </Box>
+      ) : validFormations.length ? (
+        <>
+          <InputLabel htmlFor="formation">{t("Formation")}</InputLabel>
+          <Select
+            onChange={(e) => {
+              // Used to change the formation
+              const newFormation = JSON.parse(e.target.value);
+              notify("Saving");
+              fetch(`/api/squad/${league}`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  formation: newFormation,
+                }),
+              }).then(async (response) => {
+                notify(
+                  await response.text(),
+                  response.ok ? "success" : "error",
+                );
+                if (response.ok) setFormation(newFormation);
+              });
+            }}
+            value={JSON.stringify(
+              validFormations.find((item) =>
+                formationsEqual(item, formation),
+              ) ?? formation,
+            )}
+            id="formation"
+          >
+            {validFormations.map((val) => (
+              <MenuItem
+                key={JSON.stringify(val)}
+                disabled={changeToFormation(val)}
+                value={JSON.stringify(val)}
+              >
+                {val["def"]}-{val["mid"]}-{val["att"]}
+              </MenuItem>
+            ))}
+          </Select>
+        </>
+      ) : (
+        <Alert severity="info">
+          {t("A league admin must configure formation rules.")}
+        </Alert>
+      )}
+      {isFootballSlots(rosterSlots) ? (
+        <Typography>
+          {t(
+            "You have {att} attacker(s), {mid} midfielder(s), {def} defender(s), and {gk} goalkeeper(s) in your squad. ",
+            {
+              att: position_total["att"] ?? 0,
+              mid: position_total["mid"] ?? 0,
+              def: position_total["def"] ?? 0,
+              gk: position_total["gk"] ?? 0,
+            },
+          )}
+        </Typography>
+      ) : (
+        <Typography>
+          {rosterSlots
+            .map((slot) => `${t(slot.label)}: ${position_total[slot.key] ?? 0}`)
+            .join(", ")}
+        </Typography>
+      )}
       <Box sx={{ display: { xs: "block", lg: "none" } }}>
         {FieldPlayers}
         {BenchPlayers}

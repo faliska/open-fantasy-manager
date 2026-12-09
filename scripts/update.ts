@@ -8,8 +8,19 @@ import {
 import { calcPointsType } from "./calcPoints";
 import plugins from "./data"; // This is the compiled plugins object
 import { downloadPicture } from "./pictures";
-import { sql } from "kysely";
+import { Selectable, sql } from "kysely";
+import type { DB } from "#type/db";
+import {
+  defaultRosterSlots,
+  parseRosterSlots,
+  validRosterSlots,
+} from "#Modules/rosterSlots";
+import { rosterSnapshotKey } from "#Modules/leagueTypeOptions";
 import fs from "fs";
+import {
+  parsePredictionType,
+  parseWinnerScope,
+} from "#Modules/predictionTypes";
 
 // Used to update all the data
 export async function updateData(
@@ -69,13 +80,48 @@ export async function updateData(
   }
   const lastUpdateTimestamp = parseInt(lastUpdateEntry.value2, 10);
 
-  // Locks the database to prevent updates
-  await db
-    .insertInto("data")
-    .onConflict((eb) => eb.doNothing())
-    .values({ value1: `locked${league}`, value2: `locked${league}` })
-    .execute();
+  const acquired = await db.transaction().execute(async (trx) => {
+    const lock = await trx
+      .insertInto("data")
+      .onConflict((eb) => eb.doNothing())
+      .values({ value1: `locked${league}`, value2: `locked${league}` })
+      .returning("value1")
+      .executeTakeFirst();
+    if (!lock) return false;
+    await trx
+      .deleteFrom("data")
+      .where("value1", "=", rosterSnapshotKey(league))
+      .execute();
+    return true;
+  });
+  if (!acquired) return;
 
+  try {
+    await updateLockedData(
+      url,
+      file,
+      leagueData,
+      league,
+      lastUpdateTimestamp,
+      currentTime,
+    );
+  } catch (error) {
+    await db
+      .deleteFrom("data")
+      .where("value1", "=", `locked${league}`)
+      .execute();
+    throw error;
+  }
+}
+
+async function updateLockedData(
+  url: string,
+  file: string,
+  leagueData: Selectable<DB["plugins"]>,
+  league: string,
+  lastUpdateTimestamp: number,
+  currentTime: number,
+): Promise<void> {
   const oldTransferEntry = await db
     .selectFrom("data")
     .select("value2")
@@ -110,7 +156,7 @@ export async function updateData(
     opponent: e.opponent || undefined,
     teamScore: e.teamScore || undefined,
     opponentScore: e.opponentScore || undefined,
-    home: e.home >= 0 ? Boolean(e.home) : undefined,
+    home: e.home != null && e.home >= 0 ? Boolean(e.home) : undefined,
   }));
 
   type PluginReturnType = [
@@ -118,7 +164,14 @@ export async function updateData(
     number,
     PlayersData[],
     ClubsData[],
-    { update_points_after_game_end?: boolean }?,
+    {
+      update_points_after_game_end?: boolean;
+      blockUnavailablePurchases?: boolean;
+      rosterSlots?: { key: string; label: string }[];
+      predictionType?: string;
+      winnerScope?: string;
+      seasonID?: string;
+    }?,
   ];
   type FailureType = ["FAILURE", "FAILURE", "FAILURE", "FAILURE", undefined];
 
@@ -152,6 +205,140 @@ export async function updateData(
     clubsFromPlugin,
     run_settings,
   ] = pluginResult;
+  const blockUnavailablePurchases =
+    run_settings?.blockUnavailablePurchases === true;
+  await db
+    .insertInto("data")
+    .values({
+      value1: `blockUnavailablePurchases${league}`,
+      value2: String(blockUnavailablePurchases),
+    })
+    .onConflict((oc) =>
+      oc
+        .column("value1")
+        .doUpdateSet({ value2: String(blockUnavailablePurchases) }),
+    )
+    .execute();
+  const declaredSlots: unknown = run_settings?.rosterSlots;
+  const snapshotSlots =
+    declaredSlots === undefined
+      ? defaultRosterSlots
+      : validRosterSlots(declaredSlots)
+        ? declaredSlots
+        : null;
+
+  // Phase 6 (generalize the engine beyond football): a plugin can declare the
+  // roster shape and prediction outcome type its competition needs. Apply
+  // those to every leagueSettings row of this league type so that
+  // non-football competitions (e.g. Eurovision countries/acts) get their own
+  // draftable slots and prediction type instead of the football defaults.
+  // Football plugins don't return roster/prediction settings, so those
+  // defaults stay untouched. A missing seasonID is cleared because it cannot
+  // safely scope an overall-winner prediction.
+  const leagueConfigUpdate: {
+    rosterSlots?: string;
+    predictionType?: string;
+    winnerScope?: string;
+    seasonID: string | null;
+  } = { seasonID: null };
+  const rawSeasonID = run_settings?.seasonID;
+  const seasonID =
+    typeof rawSeasonID === "string" && rawSeasonID.trim()
+      ? rawSeasonID.trim()
+      : null;
+  if (rawSeasonID !== undefined && seasonID === null) {
+    console.error(`Plugin ${league} returned an invalid seasonID`);
+  }
+  leagueConfigUpdate.seasonID = seasonID;
+  if (Array.isArray(run_settings?.rosterSlots)) {
+    const validSlots = run_settings.rosterSlots.filter(
+      (slot) =>
+        slot && typeof slot.key === "string" && typeof slot.label === "string",
+    );
+    if (validSlots.length > 0) {
+      leagueConfigUpdate.rosterSlots = JSON.stringify(validSlots);
+    }
+  }
+  if (run_settings?.predictionType !== undefined) {
+    leagueConfigUpdate.predictionType = parsePredictionType(
+      run_settings.predictionType,
+    );
+  }
+  if (run_settings?.winnerScope !== undefined) {
+    leagueConfigUpdate.winnerScope = parseWinnerScope(run_settings.winnerScope);
+  }
+  if (Object.keys(leagueConfigUpdate).length > 0) {
+    const { predictionType, rosterSlots, ...otherConfig } = leagueConfigUpdate;
+    await db
+      .updateTable("leagueSettings")
+      .set(otherConfig)
+      .where("league", "=", league)
+      .execute();
+    if (rosterSlots !== undefined) {
+      await db
+        .updateTable("leagueSettings")
+        .set({ rosterSlots })
+        .where("league", "=", league)
+        .where("formationRules", "is", null)
+        .execute();
+      const configured = await db
+        .selectFrom("leagueSettings")
+        .select(["leagueID", "rosterSlots", "formationRules"])
+        .where("league", "=", league)
+        .where("formationRules", "is not", null)
+        .execute();
+      const incomingKeys = parseRosterSlots(rosterSlots)
+        .map((slot) => slot.key)
+        .sort();
+      for (const setting of configured) {
+        const existingKeys = parseRosterSlots(setting.rosterSlots)
+          .map((slot) => slot.key)
+          .sort();
+        if (JSON.stringify(existingKeys) === JSON.stringify(incomingKeys)) {
+          await db
+            .updateTable("leagueSettings")
+            .set({ rosterSlots })
+            .where("leagueID", "=", setting.leagueID)
+            .where("formationRules", "=", setting.formationRules)
+            .execute();
+        } else {
+          console.error(
+            `Plugin ${league} changed roster slot keys for configured league ${setting.leagueID}`,
+          );
+        }
+      }
+    }
+    if (predictionType !== undefined) {
+      await db
+        .updateTable("leagueSettings")
+        .set({ predictionType })
+        .where("league", "=", league)
+        .where((eb) =>
+          eb.or([
+            eb("rankingLocked", "=", 0),
+            eb("predictionType", "!=", "ranking"),
+          ]),
+        )
+        .execute();
+    }
+    // Persist per-league-type so newly created leagues can be seeded with the
+    // plugin's roster/prediction shape immediately at creation time, instead
+    // of waiting for the next update cycle (see pages/api/league/index.ts).
+    for (const [key, value] of Object.entries(leagueConfigUpdate)) {
+      if (value === null) {
+        await db
+          .deleteFrom("data")
+          .where("value1", "=", `${key}${league}`)
+          .execute();
+        continue;
+      }
+      await db
+        .insertInto("data")
+        .values({ value1: `${key}${league}`, value2: value })
+        .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: value }))
+        .execute();
+    }
+  }
 
   await db
     .insertInto("data")
@@ -168,16 +355,6 @@ export async function updateData(
 
   await db
     .insertInto("data")
-    .values({
-      value1: `transferOpen${league}`,
-      value2: String(newTransfer),
-    })
-    .onConflict((oc) =>
-      oc.column("value1").doUpdateSet({ value2: String(newTransfer) }),
-    )
-    .execute();
-  await db
-    .insertInto("data")
     .values({ value1: `countdown${league}`, value2: countdown.toString() })
     .onConflict((oc) =>
       oc.column("value1").doUpdateSet({ value2: countdown.toString() }),
@@ -188,6 +365,17 @@ export async function updateData(
     // Transfer market just opened
     await endMatchday(league); // Original logic: if market opens, it implies previous matchday ended.
   }
+
+  await db
+    .insertInto("data")
+    .values({
+      value1: `transferOpen${league}`,
+      value2: String(newTransfer),
+    })
+    .onConflict((oc) =>
+      oc.column("value1").doUpdateSet({ value2: String(newTransfer) }),
+    )
+    .execute();
 
   await db
     .updateTable("players")
@@ -204,7 +392,14 @@ export async function updateData(
   };
 
   const existingDbClubsSet: Set<string> = new Set(
-    (await db.selectFrom("clubs").select("club").execute()).map((c) => c.club),
+    (
+      await db
+        .selectFrom("clubs")
+        .select("club")
+        .where("league", "=", league)
+        .where("exists", "=", 1)
+        .execute()
+    ).map((c) => c.club),
   );
 
   for (const val of playersFromPlugin) {
@@ -245,7 +440,7 @@ export async function updateData(
     }
     const pictureID = pictureRecord.id;
 
-    if (val.club !== clubCache) {
+    if (val.exists && val.club !== clubCache) {
       clubCache = val.club;
       existingDbClubsSet.delete(clubCache); // Mark this club as processed from plugin data
       const clubDataFromPlugin = getClubFromPluginData(clubCache) || {
@@ -263,6 +458,7 @@ export async function updateData(
             gameStart: fg.gameStart,
             opponent: fg.opponent,
             league: clubDataFromPlugin.league,
+            seasonID,
             fullName: clubDataFromPlugin.fullName || null,
           };
           if (fg.home !== undefined) {
@@ -273,6 +469,7 @@ export async function updateData(
                 oc.columns(["club", "league", "gameStart"]).doUpdateSet({
                   opponent: fg.opponent,
                   fullName: clubDataFromPlugin.fullName || null,
+                  seasonID,
                   home: fg.home ? 1 : 0,
                 }),
               )
@@ -304,6 +501,7 @@ export async function updateData(
                 oc.columns(["club", "league", "gameStart"]).doUpdateSet({
                   opponent: fg.opponent,
                   fullName: clubDataFromPlugin.fullName || null,
+                  seasonID,
                   home,
                 }),
               )
@@ -332,11 +530,27 @@ export async function updateData(
       // Transfer predictions
       await db
         .insertInto("predictions")
-        .columns(["leagueID", "user", "club", "league", "home", "away"])
+        .columns([
+          "leagueID",
+          "user",
+          "club",
+          "league",
+          "gameStart",
+          "home",
+          "away",
+        ])
         .expression((eb) =>
           eb
             .selectFrom("futurePredictions")
-            .select(["leagueID", "user", "club", "league", "home", "away"])
+            .select([
+              "leagueID",
+              "user",
+              "club",
+              "league",
+              "gameStart",
+              "home",
+              "away",
+            ])
             .where("club", "=", clubCache)
             .where("league", "=", clubDataFromPlugin.league)
             .where("gameStart", "=", clubDataFromPlugin.gameStart),
@@ -353,22 +567,28 @@ export async function updateData(
 
       const previousDbClub = await db
         .selectFrom("clubs")
-        .select(["gameStart", "gameEnd"])
+        .select(["gameStart", "gameEnd", "seasonID"])
         .where("club", "=", clubCache)
         .where("league", "=", clubDataFromPlugin.league)
         .executeTakeFirst();
+      const isNewSeason =
+        previousDbClub !== undefined && previousDbClub.seasonID !== seasonID;
       const previousDataGameStart = previousDbClub?.gameStart ?? Infinity;
       const previousDataGameEnd = previousDbClub?.gameEnd ?? Infinity;
 
-      clubDone = !(
-        Math.min(clubDataFromPlugin.gameStart, previousDataGameStart) >=
-          currentTime || newTransfer
-      );
-      gameDone =
-        lastUpdateTimestamp >
-        Math.max(previousDataGameEnd, clubDataFromPlugin.gameEnd);
-      const home =
-        clubDataFromPlugin.home !== undefined
+      clubDone =
+        isNewSeason ||
+        !(
+          Math.min(clubDataFromPlugin.gameStart, previousDataGameStart) >=
+            currentTime || newTransfer
+        );
+      gameDone = isNewSeason
+        ? false
+        : lastUpdateTimestamp >
+          Math.max(previousDataGameEnd, clubDataFromPlugin.gameEnd);
+      const home = !clubDataFromPlugin.opponent
+        ? null
+        : clubDataFromPlugin.home !== undefined
           ? clubDataFromPlugin.home
             ? 1
             : 0
@@ -396,6 +616,7 @@ export async function updateData(
           gameEnd: clubDataFromPlugin.gameEnd,
           opponent: clubDataFromPlugin.opponent,
           league: clubDataFromPlugin.league,
+          seasonID,
           exists: 1,
           fullName: clubDataFromPlugin.fullName || null,
           teamScore: null, // Default, updated later if applicable
@@ -407,7 +628,17 @@ export async function updateData(
             // gameStart, gameEnd, opponent might be updated conditionally below
             exists: 1,
             league: clubDataFromPlugin.league, // In case league changed for a club (unlikely)
+            seasonID,
             fullName: clubDataFromPlugin.fullName || null,
+            ...(isNewSeason
+              ? {
+                  gameStart: clubDataFromPlugin.gameStart,
+                  gameEnd: clubDataFromPlugin.gameEnd,
+                  opponent: clubDataFromPlugin.opponent,
+                  teamScore: null,
+                  opponentScore: null,
+                }
+              : {}),
           }),
         )
         .execute();
@@ -421,7 +652,7 @@ export async function updateData(
         .where("league", "=", clubDataFromPlugin.league)
         .execute();
 
-      if (!clubDone) {
+      if (isNewSeason || !clubDone) {
         await db
           .updateTable("clubs")
           .set({
@@ -442,16 +673,20 @@ export async function updateData(
           .where("league", "=", clubDataFromPlugin.league)
           .execute();
       }
-      if (clubDone && !gameDone) {
+      if (
+        clubDone &&
+        (!gameDone || !!run_settings?.update_points_after_game_end)
+      ) {
         if (
-          clubDataFromPlugin.opponentScore !== undefined &&
-          clubDataFromPlugin.teamScore !== undefined
+          clubDataFromPlugin.teamScore !== undefined &&
+          (!clubDataFromPlugin.opponent ||
+            clubDataFromPlugin.opponentScore !== undefined)
         ) {
           await db
             .updateTable("clubs")
             .set({
               teamScore: clubDataFromPlugin.teamScore,
-              opponentScore: clubDataFromPlugin.opponentScore,
+              opponentScore: clubDataFromPlugin.opponentScore ?? null,
             })
             .where("club", "=", clubDataFromPlugin.club)
             .where("league", "=", clubDataFromPlugin.league)
@@ -521,6 +756,14 @@ export async function updateData(
             .where("league", "=", league)
             .execute();
         }
+      }
+      if (clubDone && blockUnavailablePurchases && val.forecast === "m") {
+        await db
+          .updateTable("players")
+          .set({ forecast: "m" })
+          .where("uid", "=", val.uid)
+          .where("league", "=", league)
+          .execute();
       }
 
       // Updates if transfer market is open
@@ -607,7 +850,7 @@ export async function updateData(
   } // End player loop
 
   // Set clubs not in plugin data as non-existent
-  for (const clubName in existingDbClubsSet) {
+  for (const clubName of Array.from(existingDbClubsSet)) {
     if (clubName) {
       // Ensure clubName is not empty/null if that's possible in your DB
       await db
@@ -632,12 +875,31 @@ export async function updateData(
     }
   }
 
-  await db.deleteFrom("data").where("value1", "=", `locked${league}`).execute();
-  await db
-    .insertInto("data")
-    .values({ value1: `update${league}`, value2: "0" })
-    .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: "0" }))
-    .execute();
+  await db.transaction().execute(async (trx) => {
+    if (snapshotSlots) {
+      const value2 = JSON.stringify({
+        url: leagueData.url,
+        version: leagueData.version,
+        slots: snapshotSlots,
+      });
+      await trx
+        .insertInto("data")
+        .values({ value1: rosterSnapshotKey(league), value2 })
+        .onConflict((oc) => oc.column("value1").doUpdateSet({ value2 }))
+        .execute();
+    } else {
+      console.error(`Plugin ${league} returned invalid roster slots`);
+    }
+    await trx
+      .deleteFrom("data")
+      .where("value1", "=", `locked${league}`)
+      .execute();
+    await trx
+      .insertInto("data")
+      .values({ value1: `update${league}`, value2: "0" })
+      .onConflict((oc) => oc.column("value1").doUpdateSet({ value2: "0" }))
+      .execute();
+  });
 }
 
 export async function startMatchday(league: string): Promise<void> {
@@ -857,6 +1119,7 @@ async function endMatchday(league: string): Promise<void> {
     .columns([
       "club",
       "fullName",
+      "seasonID",
       "gameStart",
       "opponent",
       "teamScore",
@@ -872,6 +1135,7 @@ async function endMatchday(league: string): Promise<void> {
         .select([
           "club",
           "fullName",
+          "seasonID",
           "gameStart",
           "opponent",
           "teamScore",
@@ -888,10 +1152,20 @@ async function endMatchday(league: string): Promise<void> {
   // Archive predictions
   await db
     .insertInto("historicalPredictions")
-    .columns(["matchday", "leagueID", "user", "club", "league", "home", "away"])
+    .columns([
+      "matchday",
+      "leagueID",
+      "user",
+      "club",
+      "league",
+      "gameStart",
+      "home",
+      "away",
+    ])
     .expression((eb) =>
       eb
         .selectFrom("predictions")
+        .where("league", "=", league)
         .select([
           (sle) =>
             sle
@@ -905,12 +1179,13 @@ async function endMatchday(league: string): Promise<void> {
           "user",
           "club",
           "league",
+          "gameStart",
           "home",
           "away",
         ]),
     )
     .execute();
-  await db.deleteFrom("predictions").execute();
+  await db.deleteFrom("predictions").where("league", "=", league).execute();
 
   // Archive squads
   await db
@@ -926,7 +1201,15 @@ async function endMatchday(league: string): Promise<void> {
     .expression((eb) =>
       eb
         .selectFrom("squad")
-        .where(sql.lit(true))
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom("leagueSettings")
+              .select("leagueID")
+              .whereRef("leagueSettings.leagueID", "=", "squad.leagueID")
+              .where("leagueSettings.league", "=", league),
+          ),
+        )
         .select([
           (sle) =>
             sle
@@ -971,9 +1254,14 @@ async function endMatchday(league: string): Promise<void> {
   });
 
   const nowTime = Math.floor(Date.now() / 1000);
-  await db.deleteFrom("futureClubs").where("gameStart", "<", nowTime).execute();
+  await db
+    .deleteFrom("futureClubs")
+    .where("league", "=", league)
+    .where("gameStart", "<", nowTime)
+    .execute();
   await db
     .deleteFrom("futurePredictions")
+    .where("league", "=", league)
     .where("gameStart", "<", nowTime)
     .execute();
 

@@ -1,0 +1,10 @@
+{
+  "id": "Eurovision",
+  "version": "0.1.0",
+  "min_version": "1.23.0",
+  "description": "Reference plugin for the Eurovision Song Contest: a non-sport competition with country/act participants, a single voting-night event (no opponents or home/away), odds-tier roster slots, and a winner prediction. Demonstrates the generalized (non-football) engine.",
+  "files": [
+    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/Eurovision/index.ts",
+    "https://raw.githubusercontent.com/Lukasdotcom/fantasy-manager/main/store/Eurovision/data.ts"
+  ]
+}

@@ -17,8 +17,14 @@ import {
 import { useRouter } from "next/router";
 import { useSession } from "next-auth/react";
 import { checkUpdate } from "#/scripts/checkUpdate";
-import { Game, predictions } from "#/components/Prediction";
-import { get_predictions } from "#Modules/predictions";
+import type { predictions } from "#/components/Prediction";
+import PredictionOutcomes from "#/components/PredictionOutcomes";
+import type { PredictionOutcome } from "#/components/PredictionOutcomes";
+import { get_predictions, get_winner_predictions } from "#Modules/predictions";
+import type { WinnerPredictionView } from "#Modules/predictions";
+import { parsePredictionType } from "#Modules/predictionTypes";
+import { getRankingPredictions } from "#Modules/rankingPredictionView";
+import type { RankingPredictionView } from "#Modules/rankingPredictionView";
 
 export default function HistoricalView({
   user,
@@ -27,6 +33,8 @@ export default function HistoricalView({
   latestMatchday,
   leagueSettings,
   currentMatchday,
+  winnerPredictions,
+  rankingPredictions,
 }: {
   user: number;
   predictions: predictions[];
@@ -34,12 +42,44 @@ export default function HistoricalView({
   latestMatchday: number;
   leagueSettings: leagueSettings;
   currentMatchday: number;
+  winnerPredictions?: WinnerPredictionView;
+  rankingPredictions?: RankingPredictionView | null;
 }) {
   const t = useContext(TranslateContext);
   const router = useRouter();
   const { leagueName, leagueID, archived, predictionsEnabled } = leagueSettings;
   const session = useSession();
   const current_userid = session.data?.user?.id;
+  const predictionType = parsePredictionType(leagueSettings.predictionType);
+  let outcome: PredictionOutcome;
+  switch (predictionType) {
+    case "score":
+      outcome = {
+        type: "score",
+        games: predictions,
+        points: {
+          predictWinner: leagueSettings.predictWinner,
+          predictDifference: leagueSettings.predictDifference,
+          predictExact: leagueSettings.predictExact,
+        },
+      };
+      break;
+    case "winner":
+      outcome = {
+        type: "winner",
+        view: winnerPredictions,
+        deadline: leagueSettings.winnerDeadline,
+        seasonID: leagueSettings.seasonID,
+      };
+      break;
+    case "ranking":
+      outcome = {
+        type: "ranking",
+        view: rankingPredictions,
+        deadline: leagueSettings.winnerDeadline,
+      };
+      break;
+  }
   if (!predictionsEnabled) {
     return (
       <>
@@ -85,57 +125,68 @@ export default function HistoricalView({
       <Menu league={leagueID} />
       <h1>{title_text}</h1>
       <Grid container spacing={2}>
-        {predictions.map((e) => (
-          <Grid size={{ xl: 3, lg: 4, xs: 6 }} key={e.home_team}>
-            <Game
-              league={leagueID}
-              predictWinner={leagueSettings.predictWinner}
-              predictDifference={leagueSettings.predictDifference}
-              predictExact={leagueSettings.predictExact}
-              readOnly={user !== current_userid || !!archived}
-              {...e}
-            />
-          </Grid>
-        ))}
+        <PredictionOutcomes
+          league={leagueID}
+          user={user}
+          readOnly={user !== current_userid || !!archived}
+          currentMatchday={currentMatchday}
+          outcome={outcome}
+        />
       </Grid>
-      <FormLabel id="matchdayLabel">{t("Select matchday")}</FormLabel>
-      <Pagination
-        page={
-          currentMatchday == 0
-            ? latestMatchday + 1
-            : currentMatchday == -1
-              ? latestMatchday + 2
-              : currentMatchday
-        }
-        count={latestMatchday + 2}
-        onChange={(e, v) => {
-          if (v === latestMatchday + 1) {
-            router.push(`/${leagueID}/${user}/predictions`);
-          } else if (v > latestMatchday + 1) {
-            router.push(`/${leagueID}/${user}/predictions/future`);
-          } else {
-            router.push(`/${leagueID}/${user}/predictions/${v}`);
-          }
-        }}
-        renderItem={(item) => {
-          let page: number | string | null = item.page;
-          if (item.page === null || item.page == latestMatchday + 1) {
-            page = t("Latest");
-          } else if (item.page === null || item.page > latestMatchday + 1) {
-            page = t("Future");
-          }
-          return <PaginationItem {...item} page={page} />;
-        }}
-      ></Pagination>
+      {(outcome.type !== "winner" || outcome.view?.winnerScope !== "overall") &&
+        (outcome.type !== "ranking" || outcome.view?.scope !== "overall") && (
+          <>
+            <FormLabel id="matchdayLabel">{t("Select matchday")}</FormLabel>
+            <Pagination
+              page={
+                currentMatchday == 0
+                  ? latestMatchday + 1
+                  : currentMatchday == -1
+                    ? latestMatchday + 2
+                    : currentMatchday
+              }
+              count={latestMatchday + 2}
+              onChange={(e, v) => {
+                if (v === latestMatchday + 1) {
+                  router.push(`/${leagueID}/${user}/predictions`);
+                } else if (v > latestMatchday + 1) {
+                  router.push(`/${leagueID}/${user}/predictions/future`);
+                } else {
+                  router.push(`/${leagueID}/${user}/predictions/${v}`);
+                }
+              }}
+              renderItem={(item) => {
+                let page: number | string | null = item.page;
+                if (item.page === null || item.page == latestMatchday + 1) {
+                  page = t("Latest");
+                } else if (
+                  item.page === null ||
+                  item.page > latestMatchday + 1
+                ) {
+                  page = t("Future");
+                }
+                return <PaginationItem {...item} page={page} />;
+              }}
+            ></Pagination>
+          </>
+        )}
     </>
   );
 }
 export const getServerSideProps: GetServerSideProps = async (ctx) => {
   const user = parseInt(String(ctx.params?.user));
   const league = parseInt(String(ctx.params?.league));
-  const [predictions, username, latestMatchday] = await Promise.all([
+  const [
+    predictions,
+    winnerPredictions,
+    rankingPredictions,
+    username,
+    latestMatchday,
+  ] = await Promise.all([
     // Gets the latest predictions for the user
     get_predictions(user, league, checkUpdate),
+    get_winner_predictions(user, league),
+    getRankingPredictions(user, league),
     // Gets the username of the user
     db
       .selectFrom("users")
@@ -163,6 +214,8 @@ export const getServerSideProps: GetServerSideProps = async (ctx) => {
   return await redirect(ctx, {
     user,
     predictions,
+    winnerPredictions,
+    rankingPredictions,
     username,
     latestMatchday,
     currentMatchday: 0,

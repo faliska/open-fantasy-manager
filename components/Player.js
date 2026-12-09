@@ -516,7 +516,7 @@ export function TransferPlayer({
  * @param {Object} props - The properties object for the component.
  * @param {string} props.uid - The unique ID of the player.
  * @param {function} props.update - The function to run whenever the squad is updated.
- * @param {undefined | {att: boolean, mid: boolean, def: boolean, gk: boolean}} props.field - The field property of the player.
+ * @param {undefined | Record<string, boolean>} props.field - The field property of the player.
  * @param {number} props.league - The league id of the user who has that player.
  * @param {undefined | boolean} props.starred - If the player is starred.
  * @param {string} props.status - Special status of the player like buy/sell.

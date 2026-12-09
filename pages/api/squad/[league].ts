@@ -1,27 +1,32 @@
 import db from "#database";
 import { calcPointsLeague } from "../../../scripts/calcPoints";
-import { authOptions } from "#/pages/api/auth/[...nextauth]";
+import { authOptions } from "../auth/[...nextauth]";
 import { getServerSession } from "next-auth";
 import { NextApiHandler } from "next";
-// An array of valid formations
-const validFormations = [
-  [1, 3, 5, 2],
-  [1, 3, 4, 3],
-  [1, 4, 4, 2],
-  [1, 4, 3, 3],
-  [1, 4, 5, 1],
-  [1, 5, 3, 2],
-  [1, 5, 4, 1],
-];
+import {
+  BENCH_POSITION,
+  Formation,
+  FormationRules,
+  RosterSlot,
+  footballValidFormations,
+  formationsEqual,
+  parseFormation,
+  parseFormationRules,
+  parseRosterSlots,
+  isFootballSlots,
+  validFormation,
+} from "#Modules/rosterSlots";
 export interface LeagueInfo {
-  formation: number[];
+  formation: Formation;
   players: {
     playeruid: string;
     position: string;
     starred: boolean;
     status: string;
   }[];
-  validFormations: number[][];
+  rosterSlots: RosterSlot[];
+  validFormations: Formation[];
+  formationRules: FormationRules | null;
   position_total: {
     [key: string]: number;
   };
@@ -46,7 +51,21 @@ export const getLeagueInfo = async (
     .where("user", "=", user)
     .executeTakeFirst();
   if (result !== undefined) {
-    const formation = JSON.parse(result.formation);
+    const settings = await db
+      .selectFrom("leagueSettings")
+      .select(["rosterSlots", "formationRules"])
+      .where("leagueID", "=", league)
+      .executeTakeFirst();
+    const rosterSlots = parseRosterSlots(settings?.rosterSlots);
+    const formationRules = parseFormationRules(
+      settings?.formationRules,
+      rosterSlots,
+    );
+    const formation = parseFormation(result.formation, rosterSlots);
+    const validFormations =
+      !settings?.formationRules && isFootballSlots(rosterSlots)
+        ? footballValidFormations
+        : [];
     // Gets all the players on the team
     const squad = await db
       .selectFrom("squad")
@@ -83,12 +102,9 @@ export const getLeagueInfo = async (
       ...e,
       starred: Boolean(e.starred),
     }));
-    const position_total: { [key: string]: number } = {
-      att: 0,
-      mid: 0,
-      def: 0,
-      gk: 0,
-    };
+    const position_total: { [key: string]: number } = Object.fromEntries(
+      rosterSlots.map((slot) => [slot.key, 0]),
+    );
     await Promise.all(
       players
         .filter((player) => player.status !== "sell")
@@ -107,65 +123,18 @@ export const getLeagueInfo = async (
           }
         }),
     );
-    return { formation, players, validFormations, position_total };
+    return {
+      formation,
+      players,
+      rosterSlots,
+      validFormations,
+      formationRules,
+      position_total,
+    };
   } else {
     throw "League not found";
   }
 };
-/**
- * Gets the number of players a user has in a given position.
- * @param position The position to check.
- * @param league The league to check.
- * @param user The user to check.
- * @returns The number of players in the given position.
- */
-async function playersInPosition(
-  position: string,
-  league: number,
-  user: number,
-) {
-  const squad = await db
-    .selectFrom("squad")
-    .select((e) => [e.fn.count("playeruid").as("count")])
-    .where("position", "=", position)
-    .where("leagueID", "=", league)
-    .where("user", "=", user)
-    .executeTakeFirst()
-    .then((e) => parseInt(String(e?.count)));
-  const transfers = await db
-    .selectFrom("transfers")
-    .select((e) => [e.fn.count("playeruid").as("count")])
-    .where("position", "=", position)
-    .where("leagueID", "=", league)
-    .where("buyer", "=", user)
-    .executeTakeFirst()
-    .then((e) => parseInt(String(e?.count)));
-  return squad + transfers;
-}
-/**
- * Checks if there are enough open spots for a given position.
- *
- * @param {number} limit - The maximum number of spots allowed.
- * @param {string} position - The position to check for open spots.
- * @param {string} league - The league to check for open spots.
- * @param {number} user - The user to check for open spots.
- * @return {Promise<string>} A promise that resolves with a message indicating if there are enough spots for the given position.
- */
-function positionOpen(
-  limit: number,
-  position: string,
-  league: number,
-  user: number,
-): Promise<string> {
-  return new Promise<string>(async (resolve, reject) => {
-    if ((await playersInPosition(position, league, user)) > limit) {
-      reject(`Not enough spots for ${position}`);
-    } else {
-      resolve(`Enough spots for ${position}`);
-    }
-  });
-}
-
 const handler: NextApiHandler = async (req, res) => {
   const session = await getServerSession(req, res, authOptions);
   const league = parseInt(String(req.query.league));
@@ -205,6 +174,17 @@ const handler: NextApiHandler = async (req, res) => {
         });
       break;
     case "POST":
+      if (
+        !(await db
+          .selectFrom("leagueUsers")
+          .select("user")
+          .where("leagueID", "=", league)
+          .where("user", "=", user)
+          .executeTakeFirst())
+      ) {
+        res.status(403).end("You are not in this league. ");
+        return;
+      }
       // Checks if top 11 prevents the change of formation and players
       if (
         leagueSettings.top11 &&
@@ -218,42 +198,63 @@ const handler: NextApiHandler = async (req, res) => {
         break;
       }
       // Checks if the user wants to change the formation
-      const formation = req.body.formation;
+      const formation: Formation = req.body.formation;
       if (formation !== undefined) {
-        // Checks if this is a valid formation
-        let included = false;
-        validFormations.forEach((e) => {
-          if (JSON.stringify(e) == JSON.stringify(formation)) {
-            included = true;
-          }
-        });
-        if (included) {
-          // Makes sure to check if the formation can be changed to
-          await Promise.all([
-            positionOpen(formation[1], "def", league, user),
-            positionOpen(formation[2], "mid", league, user),
-            positionOpen(formation[3], "att", league, user),
-          ])
-            .then(async () => {
-              await db
-                .updateTable("leagueUsers")
-                .set({
-                  formation: JSON.stringify(formation),
-                })
-                .where("leagueID", "=", league)
-                .where("user", "=", user)
-                .execute();
-              console.log(
-                `User ${user} changed formation to ${JSON.stringify(
-                  formation,
-                )}`,
+        const error = await db.transaction().execute(async (trx) => {
+          const settings = await trx
+            .selectFrom("leagueSettings")
+            .select(["rosterSlots", "formationRules"])
+            .where("leagueID", "=", league)
+            .where("archived", "=", 0)
+            .executeTakeFirst();
+          if (!settings) return "Invalid formation";
+          const slots = parseRosterSlots(settings.rosterSlots);
+          const rules = parseFormationRules(settings.formationRules, slots);
+          const included = rules
+            ? validFormation(formation, rules, slots)
+            : !!formation &&
+              typeof formation === "object" &&
+              !Array.isArray(formation) &&
+              !settings.formationRules &&
+              isFootballSlots(slots) &&
+              footballValidFormations.some((e) =>
+                formationsEqual(e, formation),
               );
-            })
-            .catch(() => {
-              res.status(500).end("Not enough spots");
-            });
-        } else {
-          res.status(500).end("Invalid formation");
+          if (!included) return "Invalid formation";
+          const [squad, purchases] = await Promise.all([
+            trx
+              .selectFrom("squad")
+              .select("position")
+              .where("leagueID", "=", league)
+              .where("user", "=", user)
+              .execute(),
+            trx
+              .selectFrom("transfers")
+              .select("position")
+              .where("leagueID", "=", league)
+              .where("buyer", "=", user)
+              .execute(),
+          ]);
+          if (
+            slots.some(
+              (slot) =>
+                [...squad, ...purchases].filter(
+                  (row) => row.position === slot.key,
+                ).length > (formation[slot.key] ?? 0),
+            )
+          )
+            return "Not enough spots";
+          await trx
+            .updateTable("leagueUsers")
+            .set({ formation: JSON.stringify(formation) })
+            .where("leagueID", "=", league)
+            .where("user", "=", user)
+            .execute();
+          return null;
+        });
+        if (error) {
+          res.status(400).end(error);
+          return;
         }
       }
       const star = req.body.star;
@@ -345,117 +346,76 @@ const handler: NextApiHandler = async (req, res) => {
       if (Array.isArray(playerMove)) {
         for (let i = 0; i < playerMove.length; i++) {
           const e = playerMove[i];
-          const position = await db
-            .selectFrom("squad")
-            .select("position")
-            .where("user", "=", user)
-            .where("leagueID", "=", league)
-            .where("playeruid", "=", e)
-            .executeTakeFirst()
-            .then(
-              async (result) =>
-                // If the player was not found in the squad the transfers are checked
-                result?.position ??
-                (await db
-                  .selectFrom("transfers")
-                  .select("position")
-                  .where("buyer", "=", user)
-                  .where("leagueID", "=", league)
-                  .where("playeruid", "=", e)
-                  .executeTakeFirst()
-                  .then((result) => result?.position)),
-            );
-          if (position === undefined) {
-            res.status(500).end("Player is not your player");
+          const error = await db.transaction().execute(async (trx) => {
+            const [squad, purchases, settings, member] = await Promise.all([
+              trx
+                .selectFrom("squad")
+                .select(["playeruid", "position"])
+                .where("user", "=", user)
+                .where("leagueID", "=", league)
+                .execute(),
+              trx
+                .selectFrom("transfers")
+                .select(["playeruid", "position"])
+                .where("buyer", "=", user)
+                .where("leagueID", "=", league)
+                .execute(),
+              trx
+                .selectFrom("leagueSettings")
+                .select(["league", "rosterSlots"])
+                .where("leagueID", "=", league)
+                .executeTakeFirst(),
+              trx
+                .selectFrom("leagueUsers")
+                .select("formation")
+                .where("leagueID", "=", league)
+                .where("user", "=", user)
+                .executeTakeFirst(),
+            ]);
+            const all = [...squad, ...purchases];
+            const position = all.find((row) => row.playeruid === e)?.position;
+            if (position === undefined || !settings || !member)
+              return "Player is not your player";
+            let target = BENCH_POSITION;
+            if (position === BENCH_POSITION) {
+              const player = await trx
+                .selectFrom("players")
+                .select(["position", "locked"])
+                .where("uid", "=", e)
+                .where("league", "=", settings.league)
+                .executeTakeFirst();
+              if (!player) return "Player does not exist";
+              if (player.locked !== 0) return "Player is locked";
+              const formation = parseFormation(
+                member.formation,
+                parseRosterSlots(settings.rosterSlots),
+              );
+              if (
+                all.filter((row) => row.position === player.position).length >=
+                (formation[player.position] ?? 0)
+              )
+                return "No more room in formation";
+              target = player.position;
+            }
+            await trx
+              .updateTable("squad")
+              .set({ position: target, starred: 0 })
+              .where("user", "=", user)
+              .where("playeruid", "=", e)
+              .where("leagueID", "=", league)
+              .execute();
+            await trx
+              .updateTable("transfers")
+              .set({ position: target, starred: 0 })
+              .where("buyer", "=", user)
+              .where("playeruid", "=", e)
+              .where("leagueID", "=", league)
+              .execute();
+            return null;
+          });
+          if (error) {
+            res.status(400).end(error);
             return;
-          }
-          if (position === "bench") {
-            // Finds the players position and checks if they are locked
-            const player = await db
-              .selectFrom("players")
-              .select(["position", "locked"])
-              .where("uid", "=", e)
-              .where("league", "=", leagueSettings.league)
-              .executeTakeFirst();
-            if (player === undefined) {
-              res.status(500).end("Player does not exist");
-              return;
-            }
-            if (player.locked !== 0) {
-              res.status(500).end(`Player is locked`);
-              return;
-            }
-            const position = player.position;
-            // Gets the amount of players on that position
-            const playerAmount = await playersInPosition(
-              position,
-              league,
-              user,
-            );
-            // Gets the users formation
-            const formation = JSON.parse(
-              String(
-                (
-                  await db
-                    .selectFrom("leagueUsers")
-                    .select("formation")
-                    .where("leagueID", "=", league)
-                    .where("user", "=", user)
-                    .executeTakeFirst()
-                )?.formation,
-              ),
-            );
-            // Checks if there is still room in the formation for this player
-            let transferValid = false;
-            switch (position) {
-              case "gk":
-                transferValid = playerAmount < formation[0];
-                break;
-              case "def":
-                transferValid = playerAmount < formation[1];
-                break;
-              case "mid":
-                transferValid = playerAmount < formation[2];
-                break;
-              case "att":
-                transferValid = playerAmount < formation[3];
-                break;
-            }
-            if (!transferValid) {
-              res.status(500).end("No more room in formation");
-            }
-            await db
-              .updateTable("squad")
-              .set({ position, starred: 0 })
-              .where("user", "=", user)
-              .where("playeruid", "=", e)
-              .where("leagueID", "=", league)
-              .execute();
-            await db
-              .updateTable("transfers")
-              .set({ position, starred: 0 })
-              .where("buyer", "=", user)
-              .where("playeruid", "=", e)
-              .where("leagueID", "=", league)
-              .execute();
-            console.log(`User ${user} moved player ${e} to field`);
-          } else {
-            // If the player is on the field automatically move them to the bench
-            await db
-              .updateTable("squad")
-              .set({ position: "bench", starred: 0 })
-              .where("user", "=", user)
-              .where("leagueID", "=", league)
-              .where("playeruid", "=", e)
-              .execute();
-            await db
-              .updateTable("transfers")
-              .set({ position: "bench", starred: 0 })
-              .where("buyer", "=", user)
-              .where("leagueID", "=", league)
-              .where("playeruid", "=", e)
-              .execute();
-            console.log(`User ${user} moved player ${e} to bench`);
           }
         }
       }

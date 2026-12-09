@@ -127,6 +127,19 @@ describe("calcPredictionsPoints", () => {
       calcPredicitionPointsRaw(predictions, games, defaultleagueSettings),
     ).toBe(9);
   });
+  it("matches repeated participants to the correct event start", () => {
+    const predictions: predictions_raw[] = [
+      { club: "driver", gameStart: 10, home: 2, away: 0 },
+      { club: "driver", gameStart: 20, home: 4, away: 0 },
+    ];
+    const games: predictions_raw[] = [
+      { club: "driver", gameStart: 10, home: 2, away: 0 },
+      { club: "driver", gameStart: 20, home: 3, away: 1 },
+    ];
+    expect(
+      calcPredicitionPointsRaw(predictions, games, defaultleagueSettings),
+    ).toBe(6);
+  });
 });
 
 describe("calcHistoricalPredictionPoints", () => {
